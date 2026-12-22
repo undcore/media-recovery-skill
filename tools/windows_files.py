@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from windows_lab import mounted, storage, expect
+from volumes import Volume, u
 
 MB = 1 << 20
 SIZE = 128*MB
@@ -95,6 +96,21 @@ def run(folder, fs):
     where = [raw.index(piece) for piece in pieces]
     breaks = sum(b != a+len(pieces[0]) for a, b in zip(where, where[1:]))
     print(fs, "Windows format OK, discontinuities:", breaks, "payloads:", len(truth))
+    class Check:
+        size = SIZE
+
+        def read(self, a, n):
+            return raw[a:a+n]
+
+    volume = Volume(Check(), u(raw, 454)*512, u(raw, 458)*512)
+    entries = volume.scan()
+    expect(volume.fs == fs and breaks == 7, "expected FS and split file")
+    found = {e.name:e for e in entries if not e.deleted}
+    print("Catalog targets found:", len(set(truth) & found.keys()), "skipped:", volume.skipped)
+    for name, expected in truth.items():
+        entry = found[name]
+        data = entry.inline if entry.inline is not None else b"".join(raw[a:a+n] for a,n in entry.runs)
+        expect(data == expected, "file mismatch")
 
 
 if __name__ == "__main__":
