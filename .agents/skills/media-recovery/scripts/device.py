@@ -64,7 +64,10 @@ def unique_id(device):
             if len(set(value)) >= 3:
                 return digest(value)
     if (device / "wwid").exists():
-        value = get(device, "wwid")
+        try:
+            value = get(device, "wwid")
+        except OSError:
+            value = ""
         if value.startswith(("naa.", "eui.")) and len(set(value[4:])) >= 3:
             return digest(value.encode())
     raise Stop("missing_disk_identifier")

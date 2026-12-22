@@ -19,7 +19,9 @@ subprocess.run(["mkfs.ext4", "-q", "-F", str(target)], check=True)
 sock = str(folder / "control")
 config = folder / "fault.conf"
 config.write_text('[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "8192"\n')
-usb = dict(driver="usb-storage", bus="xhci.0", drive="stick", serial="LAB-USB-987654", id="flash")
+usb = dict(driver="usb-uas", bus="xhci.0", id="flash")
+lun = {"driver": "scsi-hd", "bus": "flash.0", "scsi-id": 0, "lun": 0,
+       "drive": "stick", "serial": "LAB-USB-987654", "wwn": 0x5000123412345678}
 args = [
     "qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "768M", "-smp", "2",
     "-nic", "none", "-no-reboot", "-display", "none", "-serial", "stdio", "-monitor", "none",
@@ -34,7 +36,7 @@ args = [
     "-blockdev", f"driver=file,filename={source},read-only=on,node-name=back",
     "-blockdev", f"driver=blkdebug,image=back,config={config},read-only=on,node-name=filter",
     "-blockdev", "driver=raw,file=filter,read-only=on,node-name=stick",
-    "-device", "usb-storage,bus=xhci.0,drive=stick,serial=LAB-USB-987654,id=flash",
+    "-device", json.dumps(usb), "-device", json.dumps(lun),
 ]
 
 
@@ -70,6 +72,7 @@ try:
                 qmp(control, "device_del", {"id": "flash"})
             if "LAB_REPLUG" in line:
                 qmp(control, "device_add", usb)
+                qmp(control, "device_add", lun)
             if "LAB_SUCCESS" in line:
                 success = True
     assert vm.wait(timeout=10) == 0 and success, "guest tests failed"

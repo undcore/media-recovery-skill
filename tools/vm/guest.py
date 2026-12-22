@@ -3,6 +3,7 @@ from pathlib import Path
 import errno
 import fcntl
 import os
+import subprocess
 import time
 
 import device
@@ -48,7 +49,7 @@ def protect(node):
     assert device.get(node, "ro") == "1"
 
 
-def drive(node, job, safe=True):
+def drive(node, job):
     print("fixture", node.name, device.get(node, "device/model"),
           sorted(n.name for n in (node / "device").iterdir() if n.name in ("wwid", "vpd_pg80")))
     return device.Disk(name(node), root / job)
@@ -59,6 +60,12 @@ ata, stick = nodes(False)[0], nodes(True)[0]
 reject(lambda: drive(ata, "ata"), "source_not_read_only")
 protect(ata)
 protect(stick)
+mount = Path("/tmp/source")
+mount.mkdir()
+subprocess.run(["mount", "-t", "vfat", "-o", "ro,iocharset=ascii", str(name(ata)), str(mount)], check=True)
+reject(lambda: drive(ata, "mounted"), "mounted_source")
+reject(lambda: device.Disk(name(ata), mount / "bad"), "same_disk")
+subprocess.run(["umount", str(mount)], check=True)
 hd = drive(ata, "ata")
 reject(lambda: device.execute(hd, "wrong", True), "review_required")
 reject(lambda: device.execute(hd, hd.token, False), "review_required")

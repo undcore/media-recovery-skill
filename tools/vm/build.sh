@@ -21,7 +21,7 @@ for lib in $(ldd /usr/bin/python3 /usr/lib/python3.11/lib-dynload/*.so 2>/dev/nu
 done
 # Copy only the guest drivers and their dependencies. No modules are loaded on the host.
 depmod -b "$work/guest-kernel" "$version"
-for mod in virtio_blk virtio_pci ext4 sd_mod ahci xhci_pci usb_storage; do
+for mod in virtio_blk virtio_pci ext4 sd_mod ahci xhci_pci uas usb_storage vfat nls_cp437 nls_ascii; do
   modprobe --show-depends --dirname "$work/guest-kernel" --set-version "$version" "$mod" | awk '/^insmod /{print $2}'
 done | sed "s|^$work/guest-kernel||" | awk '!seen[$0]++' > "$root/drivers"
 (cd "$work/guest-kernel" && while read -r module; do cp --parents ".$module" "$root"; done < "$root/drivers")
