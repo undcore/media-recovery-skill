@@ -28,3 +28,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gddrescue mtools
       - name: Check FAT16 payloads and compare GNU ddrescue coverage
         run: python3 -B tools/recovery_lab.py --gnu
+  virtual-devices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    container: debian:bookworm-slim
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: QEMU SATA and USB fault injection
+        run: timeout 540 bash tools/vm/build.sh

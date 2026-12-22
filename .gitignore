@@ -9,6 +9,12 @@
 !/.agents/skills/media-recovery/agents/openai.yaml
 !/.agents/skills/media-recovery/scripts/triage.py
 !/.agents/skills/media-recovery/scripts/rescue.py
+!/.agents/skills/media-recovery/scripts/device.py
+!/tests/test_device.py
+!/tools/vm/build.sh
+!/tools/vm/init
+!/tools/vm/host.py
+!/tools/vm/guest.py
 !/tools/recovery_lab.py
 !/tests/test_rescue.py
 !/.agents/skills/media-recovery/references/analysis.md
