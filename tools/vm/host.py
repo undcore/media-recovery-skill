@@ -1,4 +1,5 @@
 """QEMU TCG tests, using only disposable regular files from the CI workspace."""
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -53,6 +54,7 @@ def qmp(stream, command, params=None):
 vm = subprocess.Popen(args, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                       text=True, errors="replace")
 success = False
+correct_sata = False
 try:
     with socket.socket(socket.AF_UNIX) as client:
         for _ in range(100):
@@ -73,9 +75,13 @@ try:
             if "LAB_REPLUG" in line:
                 qmp(control, "device_add", usb)
                 qmp(control, "device_add", lun)
+                qmp(control, "qom-set", {"path": "/machine/peripheral/flash",
+                                         "property": "attached", "value": True})
+            if "LAB_SATA_SHA256 " in line:
+                correct_sata = line.strip().split()[-1] == hashlib.sha256(truth).hexdigest()
             if "LAB_SUCCESS" in line:
                 success = True
-    assert vm.wait(timeout=10) == 0 and success, "guest tests failed"
+    assert vm.wait(timeout=10) == 0 and success and correct_sata, "guest tests failed"
     assert source.read_bytes() == truth, "source image changed"
     print("PASS: all synthetic source bytes unchanged after shutdown")
 finally:

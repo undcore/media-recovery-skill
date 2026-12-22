@@ -74,6 +74,7 @@ assert a["status"] == "paused" and a["finished_bytes"] == 4*device.MIB, a
 a = device.execute(hd, hd.token, True, resume=True)
 assert a["status"] == "finished" and a["finished_bytes"] == 16*device.MIB, a
 truth = (root / "ata/recovered.img").read_bytes()
+print("LAB_SATA_SHA256", device.digest(truth))
 print("PASS: SATA pause and resume", a)
 usb = drive(stick, "usb")
 reject(lambda: device.execute(drive(stick, "ata"), drive(stick, "ata").token, True, resume=True),
@@ -103,6 +104,7 @@ again = drive(replacement, "usb")
 assert again.geometry[0] != usb.geometry[0]
 assert again.token == usb.token
 result = device.execute(again, again.token, True, resume=True)
+print("First sweep", result)
 assert result["status"] == "partial" and result["errors"] > 0, result
 print("PASS: explicit USB resume after replug", result)
 final = device.execute(again, again.token, True, resume=True, refine=True)
