@@ -4,13 +4,53 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P1 adds an experimental Linux block-device reader.** It can copy a supported read-only disk to a regular image on a separate filesystem. Testing uses synthetic disks in QEMU. We have no hardware recovery-rate or safety measurements. The portable P0 file lab and read-only analysis tools remain available on Windows and Linux.
+**P1.5 adds selective recovery on Windows.** Start with an offline estimate, defer slow regions, and copy the sectors needed for high-priority files. The Windows and Linux readers are experimental. All device tests use synthetic media. Hardware recovery rates and safety remain unmeasured.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P1.5 · Finish the most important files first
+
+If an earlier recovery stalled, keep the old image and map together. A later tool may have filled gaps without updating that map. A byte marked unknown might already be present. Check existing copies of important files before scheduling additional reads.
+
+### Estimate missing coverage offline
+
+Use stable local copies. This command reads the JSON and file metadata, without opening a disk device or scanning the image contents. It works on Windows and Linux with Python 3.10 or later.
+
+```sh
+python -B .agents/skills/media-recovery/scripts/windows.py plan --base previous.img --legacy-map previous.json --unit 512 --ranges targets.json
+```
+
+For a synthetic 4 KiB example, use the following map with a matching 4 KiB image.
+
+```json
+{
+  "disk_size": 4096,
+  "stats": {"rescued_bytes": 1024, "skipped_bytes": 512, "untested_bytes": 2560, "bad_bytes": 0},
+  "intervals": [[0, 1024, "+"], [1024, 1536, "*"], [1536, 4096, "?"]]
+}
+```
+
+Map intervals use **start, exclusive end, state** in bytes. They must align to the logical sector size, cover the disk exactly once and agree with the totals. The supported states are `+`, `*`, `?` and `-` in the order of the four counters above.
+
+Targets use **start, length** in bytes from the start of the disk. For example, `[[[0,512],[2048,512]]]` describes one file in two pieces. Here the planner reports 512 provisional bytes and 512 unconfirmed bytes. Use the correct logical sector size. The tool rounds outward, merges overlaps and subtracts any groups supplied through `--avoid`. An image timestamp newer than the map raises a warning. Timestamps alone cannot establish which bytes survived.
+
+### Windows acquisition
+
+The [Windows reader](.agents/skills/media-recovery/scripts/windows.py) uses a read-only handle and creates a separate sparse NTFS image with checksummed checkpoints. Test it with the **windows-devices** workflow on a disposable Windows Server VM. The [lab](tools/windows_lab.py) creates its own VHDs, attaches them read-only without drive letters, verifies the original containers after dismount and removes its temporary directory.
+
+| Decision | Behavior |
+|---|---|
+| Choose a scope | Require `--ranges` or an explicit `--whole`. Supply known slow regions with `--avoid`. Exclusions apply to this invocation only. |
+| Reuse an old image | Require `--base`, `--legacy-map` and `--accept-legacy` together. Only selected `+` ranges are copied from the base. Their contents remain provisional. Preserve the original pair. |
+| Limit reads | The default 60-second budget is checked between requests. A blocked OS read can exceed it. Metadata checks and output verification take additional time. |
+| Continue | Reinspect after reconnecting. Use `--resume` to verify all completed output and add ranges. Use `--resume --refine` only after reviewing the risk of additional reads on deferred regions. |
+| Interpret results | `selected_pending` excludes avoided ranges. `new_source_bytes` counts only fresh device bytes this run. `provisional_bytes` counts inherited bytes across the job. A full-size sparse image can still contain large gaps. |
+
+The physical path requires an already offline, read-only USB or SATA source with stable identifiers and a separate local NTFS destination. It does not change disk settings. Device identity behind a USB bridge can be ambiguous. See [operator checks](.agents/skills/media-recovery/references/analysis.md#windows) and [measured results](VALIDATION.md). Automatic file-to-sector discovery is planned for P2.
 
 ## P1 · Guarded block-device imaging
 
