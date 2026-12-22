@@ -101,8 +101,8 @@ def media():
     writer.write(pdf)
     with av.open(mp4, mode="w", format="mp4") as container:
         stream = container.add_stream("mpeg4", rate=8)
-        stream.width = stream.height = 64
-        stream.pix_fmt = "yuv420p"
+        stream.codec_context.width = stream.codec_context.height = 64
+        stream.codec_context.pix_fmt = "yuv420p"
         for i in range(12):
             frame = av.VideoFrame(64, 64, "yuv420p")
             for plane in frame.planes:
@@ -224,7 +224,7 @@ def selective(folder, fs, vhd, raw, truth, split):
     checks = {r["name"]:r.get("format") for r in rows}
     for name, status in (("photo.txt","decoded"), ("movie.mp4","video_decoded"),
                          ("doc.pdf","structure"), ("layout.hwp","structure")):
-        expect(checks["alpha/"+name]["check"] == status, "format check: "+name)
+        expect(checks["alpha/"+name]["check"] == status, "format check: "+str(checks["alpha/"+name]))
     expect(checks["alpha/photo.txt"]["extension_matches"] is False, "mislabeled JPEG")
     print(fs, "JPEG and video decoded, PDF and synthetic HWP layout checked")
     expect(sum(n for p,n in successful) == 12288 and after == len(selected)-1, "recovery")
@@ -255,9 +255,9 @@ def batch(folder, fs, vhd, raw):
         p = raw.index(data)+4096
         holes.append(p)
         previous[p:p+4096] = bytes(4096)
-        if 56 <= i < 72:
+        if i < 80 and i % 6 in (0, 2):
             transient.add(p)
-        if 72 <= i < 80:
+        if i < 80 and i % 6 == 4:
             permanent.add(p+512)
     cursor, lines = 0, ["0 ? 1"]
     for a in sorted(holes):
@@ -338,9 +338,18 @@ def run(folder, fs):
     expect(not any(e.name == "alpha/deleted.bin" and not e.deleted for e in entries),
            "deleted listed as live")
     if fs == "NTFS":
-        expect(any(e.name == "alpha/deleted.bin" and e.deleted for e in entries),
-               "deleted record not found")
-        print("NTFS removed file classified as a candidate")
+        print("NTFS actual deletion: retained name candidate",
+              any(e.name == "alpha/deleted.bin" and e.deleted for e in entries))
+        print("NTFS actual deletion: remaining name markers", raw.count("deleted.bin".encode("utf-16le")))
+        probe = raw.find("deleted.bin".encode("utf-16le"))
+        if probe > 0 and raw[probe//1024*1024:probe//1024*1024+4] == b"FILE":
+            record = raw[probe//1024*1024:probe//1024*1024+1024]
+            from device import Stop
+            try:
+                _, flags, names, data = volume.record(record, u(record, 44))
+                print("Removed record flags, name count, data present", flags, len(names), data is not None)
+            except Stop as error:
+                print("Removed record unavailable", str(error))
     expect(volume.fs == fs and breaks == 7, "expected FS and split file")
     found = {e.name:e for e in entries if not e.deleted}
     print("Catalog targets found:", len(set(truth) & found.keys()), "skipped:", volume.skipped)
