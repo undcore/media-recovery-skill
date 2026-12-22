@@ -24,13 +24,13 @@ $ErrorActionPreference = 'Stop'
 if ($env:MR_VHD) {
   $v = Get-DiskImage -ImagePath $env:MR_VHD
   if (!$v.Attached) { throw 'detached' }
-  $s = $v | Get-Disk
+  $s = Get-Disk -Number $v.Number
 } else {
   $s = Get-Disk -Number ([int]$env:MR_NUM)
 }
 $p = @(Get-Partition -DriveLetter $env:MR_DEST)
-$d = @($p | Get-Disk)
-$vol = @($p | Get-Volume)
+$d = @(Get-Disk -Number $p[0].DiskNumber)
+$vol = @(Get-Volume -DriveLetter $env:MR_DEST)
 if (@($s).Count -ne 1 -or $p.Count -ne 1 -or $d.Count -ne 1 -or $vol.Count -ne 1) {
   throw 'ambiguous'
 }

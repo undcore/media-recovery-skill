@@ -41,7 +41,7 @@ def run(folder):
         stream.write(truth)
     original = vhd.read_bytes()
     with mounted(vhd):
-        storage(vhd, "$env:MR_VHD=$env:TEST_VHD; $env:MR_DEST='C'; " + PROBE + " | Out-Null")
+        storage(vhd, "$env:MR_VHD=$env:TEST_VHD; $env:MR_DEST='C'; " + PROBE.strip() + " | Out-Null")
         disk = WindowsDisk(folder / "job", vhd=vhd)
         with disk.connect():
             expect(disk.read(0, 512) == truth[:512], "boot sector")
@@ -55,6 +55,6 @@ if __name__ == "__main__":
            os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
            os.environ.get("RUNNER_OS") == "Windows", "hosted Windows only")
     with tempfile.TemporaryDirectory() as tmp:
-        run(Path(tmp))
+        run(Path(tmp).resolve())
     expect(not Path(tmp).exists(), "cleanup failed")
     print("VHD detached, unchanged; temporary directory removed")
