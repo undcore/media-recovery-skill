@@ -5,7 +5,8 @@ test -f /.dockerenv
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends busybox-static kmod cpio python3 qemu-system-x86 e2fsprogs
-work=$(mktemp -d)
+work=$(mktemp -d /tmp/recovery-lab.XXXXXXXX)
+trap 'rm -rf -- "${work:?}"' EXIT
 root=$work/root
 pkg=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/ { print $2; exit }')
 (cd "$work" && apt-get download "$pkg" && dpkg-deb --extract ./*.deb guest-kernel)

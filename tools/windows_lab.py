@@ -7,7 +7,8 @@ import struct
 import tempfile
 
 from recovery_lab import expect, make_volume
-from win_disk import WindowsDisk, PROBE
+from win_disk import WindowsDisk, win_error
+from windows import Spans, execute, Stop
 
 
 def storage(path, script):
@@ -22,7 +23,6 @@ def mounted(path):
         storage(path, """
         Mount-DiskImage -ImagePath $env:TEST_VHD -Access ReadOnly -NoDriveLetter | Out-Null
         Update-HostStorageCache
-        Get-Disk | Format-Table Number,BusType,IsReadOnly,IsOffline,Size
         """)
         yield
     finally:
@@ -53,12 +53,16 @@ def run(folder):
         stream.write(truth)
     original = vhd.read_bytes()
     with mounted(vhd):
-        storage(vhd, "$env:MR_VHD=$env:TEST_VHD; $env:MR_DEST='C'; " + PROBE.strip() + " | Out-Null")
         disk = WindowsDisk(folder / "job", vhd=vhd)
         with disk.connect():
             expect(disk.read(0, 512) == truth[:512], "boot sector")
             expect(disk.read(len(truth)-512, 512) == truth[-512:], "final sector")
         print("Windows raw VHD: first and final sectors match")
+        whole = Spans([(0, len(truth))])
+        result = execute(disk, disk.token, True, wanted=whole)
+        expect(result["status"] == "finished", "clean acquisition")
+        expect((disk.job / "recovered.img").read_bytes() == truth, "clean bytes")
+        print("Clean 32 MiB Windows image matches every sector")
     expect(vhd.read_bytes() == original, "VHD changed")
 
 

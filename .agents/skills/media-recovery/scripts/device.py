@@ -205,16 +205,20 @@ def output(disk, resume):
         os.close(directory)
 
 
-def commit(directory, image, key, segments, reason):
-    os.fsync(image.fileno())
-    lines = [f"# p1-v1 {key} {reason}\n", "0 + 1\n" if reason == "finished" else "0 ? 1\n"]
+def checkpoint(key, segments, reason, version="p1-v1"):
+    lines = [f"# {version} {key} {reason}\n", "0 + 1\n" if reason == "finished" else "0 ? 1\n"]
     for pos, size, state, checksum in segments:
         lines.append(f"{pos} {size} {state} # {checksum}\n")
     body = "".join(lines).encode("ascii")
     guard(len(body) < RESERVE//2, "map_limit")
+    return body + b"# checksum " + digest(body).encode("ascii") + b"\n"
+
+
+def commit(directory, image, key, segments, reason):
+    os.fsync(image.fileno())
+    data = checkpoint(key, segments, reason)
     tmp = "checkpoint-" + os.urandom(12).hex()
     with opened(directory, tmp, os.O_CREAT | os.O_EXCL | os.O_RDWR) as stream:
-        data = body + b"# checksum " + digest(body).encode("ascii") + b"\n"
         guard(stream.write(data) == len(data), "map_write")
         os.fsync(stream.fileno())
     os.replace(tmp, "progress.map", src_dir_fd=directory, dst_dir_fd=directory)
@@ -223,10 +227,14 @@ def commit(directory, image, key, segments, reason):
 
 def load(directory, image, key, disk):
     with opened(directory, "progress.map", os.O_RDONLY) as stream:
-        body, sep, checksum = stream.read(RESERVE).rpartition(b"# checksum ")
+        return restore(stream.read(RESERVE), image, key, disk)
+
+
+def restore(data, image, key, disk, version="p1-v1"):
+    body, sep, checksum = data.rpartition(b"# checksum ")
     guard(sep and digest(body).encode() == checksum.strip(), "corrupt_map")
     first, _, *rows = body.decode("ascii").splitlines()
-    guard(first.startswith(f"# p1-v1 {key} "), "job_mismatch")
+    guard(first.startswith(f"# {version} {key} "), "job_mismatch")
     cursor, result = 0, []
     for line in rows:
         start, length, state, comment, expected = line.split()

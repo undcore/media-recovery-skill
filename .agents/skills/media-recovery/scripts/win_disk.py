@@ -36,7 +36,7 @@ if (@($s).Count -ne 1 -or $p.Count -ne 1 -or $d.Count -ne 1 -or $vol.Count -ne 1
 }
 @{
   number = [int]$s.Number
-  bus = [int]$s.BusType
+  bus = [int]$s.CimInstanceProperties['BusType'].Value
   size = [long]$s.Size
   sector = [int]$s.LogicalSectorSize
   uid = [string]$s.UniqueId
@@ -48,7 +48,7 @@ if (@($s).Count -ne 1 -or $p.Count -ne 1 -or $d.Count -ne 1 -or $vol.Count -ne 1
   system = $s.IsSystem
   clustered = $s.IsClustered
   destination = [int]$d[0].Number
-  destbus = [int]$d[0].BusType
+  destbus = [int]$d[0].CimInstanceProperties['BusType'].Value
   destfs = [string]$vol[0].FileSystem
   destready = ($d[0].IsOffline -eq $false -and $d[0].IsReadOnly -eq $false)
 } | ConvertTo-Json -Compress
