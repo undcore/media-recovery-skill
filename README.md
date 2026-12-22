@@ -4,13 +4,46 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P1.5 adds selective recovery on Windows.** Start with an offline estimate, defer slow regions, and copy the sectors needed for high-priority files. The Windows and Linux readers are experimental. All device tests use synthetic media. Hardware recovery rates and safety remain unmeasured.
+**P2 adds file selection from offline NTFS, FAT16, FAT32 and exFAT images.** Choose paths, extract available bytes and identify exactly which file ranges still need reads. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P2 · Recover selected files from an image
+
+Start with a stable raw image and the corresponding map. Keep results in a private directory outside the repository. Each command creates a **new** output directory. The [file tool](.agents/skills/media-recovery/scripts/files.py) never opens a device or mounts a volume.
+
+```sh
+python -B .agents/skills/media-recovery/scripts/files.py prior.img catalog --map progress.map --catalog
+python -B .agents/skills/media-recovery/scripts/files.py prior.img first --map progress.map --select wanted.json
+```
+
+Read `catalog/index.json` locally. Put exact paths in `wanted.json`, for example `["alpha/shared.bin", "alpha/한글 파일.txt"]`. Paths are relative to the volume root, with forward slashes. Selecting one folder's file leaves a namesake in another folder alone.
+
+| Output | Interpretation |
+|---|---|
+| `index.json` | Private path-to-output mapping, coverage, missing bytes and checks. Keep this with the files. |
+| Numbered `.bin` | All logical bytes available according to the input map. The original name is recorded separately. |
+| Numbered `.partial` | Available pieces concatenated in logical order. Each `logical_pieces` pair gives the original file offset and length. Fully missing files have no payload. |
+| `missing.json` | Only uncovered ranges belonging to selected live files. Created only when needed. Windows imaging rounds them to logical sectors. |
+
+**Apply a separate patch.** For an authorized virtual experiment, pass `first/missing.json` as the P1.5 `--ranges` input for a fresh job without legacy import. After confirming both images are from the same source, the same point in time and the same address space, combine them offline.
+
+```sh
+python -B .agents/skills/media-recovery/scripts/files.py prior.img final --map progress.map --select wanted.json --patch patch-job --confirm-pair --verify
+```
+
+The reader verifies the patch checkpoint and recorded chunks, uses prior covered bytes first and leaves both inputs untouched. Checksums cannot prove that two images belong together. A stale map can omit good bytes. Inspect other available copies first.
+
+- Supply a supported legacy JSON interval map, a whole-image GNU text map or a matching P0/P1/P1.5 checkpoint. Use `--complete` only for an independently known complete image. Sparse image size is insufficient evidence.
+- Single MBR partitions and recognized volume images are detected. Use a verified absolute byte `--offset` for GPT or multiple partitions and `--unit 4096` for 4 KiB logical sectors. Do not guess offsets. Unsupported or missing metadata can hide files. Review `metadata_skipped`.
+- `--hashes` accepts a private JSON object mapping paths to trusted SHA-256 values. With optional packages in [file-checks.txt](tools/file-checks.txt), `--verify` checks JPEG decoding, PDF and HWP stream structure, and the first MP4 video track. Run optional decoders in isolation. A structural check cannot guarantee that a document renders or that audio plays.
+- `--deleted` includes retained NTFS candidates. Matching recycle metadata supplies a name hint. `--carve START LENGTH` scans up to 64 MiB of covered bytes for contiguous JPEG and PDF candidates. Deleted or carved bytes may have been reused. These candidates never generate device read plans.
+
+The [Windows file lab](tools/windows_files.py) compares results with known bytes on Windows-formatted VHDs, including fragmented files, Unicode names, temporary and persistent read failures. See [measurements and limitations](VALIDATION.md).
 
 ## P1.5 · Finish the most important files first
 
@@ -50,7 +83,7 @@ The [Windows reader](.agents/skills/media-recovery/scripts/windows.py) uses a re
 | Continue | Reinspect after reconnecting. Use `--resume` to verify all completed output and add ranges. Use `--resume --refine` only after reviewing the risk of additional reads on deferred regions. |
 | Interpret results | `selected_pending` excludes avoided ranges. `new_source_bytes` counts only fresh device bytes this run. `provisional_bytes` counts inherited bytes across the job. A full-size sparse image can still contain large gaps. |
 
-The physical path requires an already offline, read-only USB or SATA source with stable identifiers and a separate local NTFS destination. It does not change disk settings. Device identity behind a USB bridge can be ambiguous. See [operator checks](.agents/skills/media-recovery/references/analysis.md#windows) and [measured results](VALIDATION.md). Automatic file-to-sector discovery is planned for P2.
+The physical path requires an already offline, read-only USB or SATA source with stable identifiers and a separate local NTFS destination. It does not change disk settings. Device identity behind a USB bridge can be ambiguous. See [operator checks](.agents/skills/media-recovery/references/analysis.md#windows) and [measured results](VALIDATION.md).
 
 ## P1 · Guarded block-device imaging
 
@@ -160,6 +193,6 @@ See the [input formats](.agents/skills/media-recovery/references/analysis.md), [
 
 ## Privacy
 
-Keep real logs, disk images, and recovered files outside this repository. The CLI reads local copies without sending data over the network. It omits filenames, paths and raw log lines from its reports. Exact sizes, shell history and agent conversations may still reveal sensitive information. For sensitive cases, run the CLI locally and share only a reviewed summary.
+Keep real logs, disk images, and recovered files outside this repository. Console summaries omit paths and raw log lines. The private P2 index contains original names, hashes and recovery details. Exact sizes, shell history and agent conversations may reveal sensitive information. Share only a reviewed summary.
 
 Git ignores new files by default. Replacing a tracked example with private data or forcing a file into the index can still expose it. Review staged changes before publishing.
