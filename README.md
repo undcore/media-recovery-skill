@@ -4,7 +4,7 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**Current release: read-only analysis.** The skill helps you decide when to stop, inspect an existing recovery map, and check copies of recovered files. It does not yet image a device, retry failed reads, resume a copy, or extract files from an image. It cannot repair physically damaged media.
+**P0 supports resumable imaging in a file-backed lab.** The Python engine opens a regular image file read-only, copies readable blocks, isolates skipped sectors and retries them within a fixed budget. The analysis tools also work independently. Physical devices, filesystem repair and general-purpose file extraction remain outside this release.
 
 ## When a drive starts failing
 
@@ -12,11 +12,48 @@ An AI agent skill for recovering data from hard drives and USB flash drives with
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
 
-## What comes next
+## Run a recovery experiment
 
-The first [development milestone](ROADMAP.md) is resumable imaging. We plan to test [GNU ddrescue](https://docs.jade.fyi/gnu/ddrescue.html) integration with simulated read errors, copy readable regions first, and verify that interrupted jobs resume without losing previously copied data. Device checks, file extraction from NTFS and FAT-family images, and content validation follow.
+Run from the repository root with Python 3.10+ and about 150 MiB of free space. The default lab needs no external packages and removes its synthetic files on exit.
 
-## Try it with synthetic data
+```sh
+python -B tools/recovery_lab.py
+```
+
+The lab builds a 16 MiB FAT16 volume with 32,768 sectors and four known files, including a fragmented file. It injects read errors before the engine can access the affected bytes. A separate check compares every sector marked complete against the original and compares each file's known payload byte for byte.
+
+| Scenario | Correct sectors | Missing | Intact payloads |
+|---|---:|---:|---:|
+| Clean control | 32,768 | 0 | 4/4 |
+| Unreadable boot sector | 32,767 | 1 | 4/4 |
+| 64 consecutive bad sectors | 32,704 | 64 | 3/4 |
+| Temporary failures only | 32,768 | 0 | 4/4 |
+| Mixed faults, no extra retry passes | 32,568 | 200 | 0/4 |
+| Mixed faults, two retry passes | 32,571 | 197 | 3/4 |
+| Same faults, disconnect and resume | 32,571 | 197 | 3/4 |
+
+**Three sectors made the difference for three files.** The mixed fixture deliberately puts temporary failures inside three separate payloads. With retries, all 32,571 readable sectors matched the source. The other 197 sectors were permanently unavailable. The resumed image matched the uninterrupted one byte for byte. The boot sector was still missing, so intact payloads alone do not imply a mountable volume or successful file extraction.
+
+### Pause, resume and inspect
+
+Use fresh directories. The first command retains the lab inputs and outputs. The second intentionally pauses with exit code 3. The resumed job returns 1 because permanent holes remain. Run each command separately.
+
+```sh
+python -B tools/recovery_lab.py --keep lab
+python -B .agents/skills/media-recovery/scripts/rescue.py lab/source.img demo --faults lab/mixed.json --pause-after 83
+python -B .agents/skills/media-recovery/scripts/rescue.py lab/source.img demo --faults lab/mixed.json --resume
+python -B .agents/skills/media-recovery/scripts/triage.py map demo/progress.map
+```
+
+- Use stable local regular `.img` or `.raw` files up to 1 GiB in 512-byte multiples. Use fault profiles only on synthetic inputs. Never use a live device or a file on failing media.
+- The first sweep reads 64 KiB at a time. On errors the engine defers the failed block and skips ahead by 64–512 KiB. It revisits deferred sectors individually, then runs up to `--retries` additional passes (default 2, range 0–5).
+- Keep `recovered.img` and `progress.map` together. Resume checks file identity, source size and modification time, settings, map checksum and a digest of completed output bytes. This assumes a stable, trusted input. It does not reread the whole source to verify identity.
+- A checkpoint flushes image data before replacing the map. Checkpoints occur at phase transitions, every 8,192 requests and on orderly stops. After a crash, work since the last durable checkpoint may repeat. Only completed ranges count, including when a gap happens to contain zeros.
+- Exit codes are 0 for complete, 1 for partial, 2 for rejected input or an operational failure, and 3 for a pause or unavailable source.
+
+With GNU ddrescue and mtools installed, `python -B tools/recovery_lab.py --gnu` also checks the source files through FAT and compares sector coverage against [GNU ddrescue test mode](https://docs.jade.fyi/gnu/ddrescue.html) for permanent faults. This is a correctness check on synthetic inputs. Actual devices are a separate [milestone](ROADMAP.md).
+
+## Compare recovery maps
 
 **Two images are both 99% complete. Which one covers all the bytes of the three files you care about?**
 
@@ -41,6 +78,7 @@ For real cases, supply each file’s byte ranges relative to the same origin as 
 Open this repository in a skill-aware agent or copy [the skill folder](.agents/skills/media-recovery/) to `.agents/skills/media-recovery` in your project. The [skill instructions](.agents/skills/media-recovery/SKILL.md) and detailed guides are currently in Korean.
 
 - `$media-recovery My external HDD disconnects during reads. I have a partial image and its map. What can I check without reconnecting it?`
+- `$media-recovery Run the synthetic FAT16 experiment and explain how retrying changes the number of intact files.`
 - `$media-recovery Compare examples/early.map with examples/targets.json. Explain what the map proves and what still needs verification.`
 - `$media-recovery Review examples/events.txt. Did the final session finish successfully?`
 
@@ -60,7 +98,7 @@ python -B .agents/skills/media-recovery/scripts/triage.py inventory examples
 python -B -m unittest discover -s tests -v
 ```
 
-See the [input formats](.agents/skills/media-recovery/references/analysis.md), [decision guide](.agents/skills/media-recovery/references/decisions.md), and [validation notes](VALIDATION.md). The tests cover offline analysis with synthetic inputs. They do not measure recovery rates on failing hardware.
+See the [input formats](.agents/skills/media-recovery/references/analysis.md), [decision guide](.agents/skills/media-recovery/references/decisions.md), and [validation notes](VALIDATION.md). These tests do not measure recovery rates on failing hardware.
 
 ## Privacy
 

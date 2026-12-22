@@ -8,6 +8,9 @@
 !/.agents/skills/media-recovery/SKILL.md
 !/.agents/skills/media-recovery/agents/openai.yaml
 !/.agents/skills/media-recovery/scripts/triage.py
+!/.agents/skills/media-recovery/scripts/rescue.py
+!/tools/recovery_lab.py
+!/tests/test_rescue.py
 !/.agents/skills/media-recovery/references/analysis.md
 !/.agents/skills/media-recovery/references/decisions.md
 !/examples/early.map

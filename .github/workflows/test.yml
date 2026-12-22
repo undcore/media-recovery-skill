@@ -17,3 +17,14 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -B -m unittest discover -s tests -v
+      - name: Exercise virtual FAT16 recovery
+        run: python -B tools/recovery_lab.py
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y gddrescue mtools
+      - name: Check FAT16 payloads and compare GNU ddrescue coverage
+        run: python3 -B tools/recovery_lab.py --gnu
