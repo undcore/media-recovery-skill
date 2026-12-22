@@ -82,7 +82,7 @@ def mask_from_map(path):
         length = int(length, 0)
         expect(int(pos, 0) == len(mask)*B and length % B == 0, "map discontinuity")
         mask.extend([code == "+"] * (length//B))
-    expect(len(mask) == N, "wrong map length")
+    expect(len(mask) == N, f"expected {N} mapped sectors, got {len(mask)}")
     return mask
 
 
@@ -120,10 +120,16 @@ def reference(folder, source, truth, files):
         cursor = start + count
     if cursor < N:
         rows.append(f"{cursor*B} {(N-cursor)*B} +")
+    else:
+        # Test mode caps input at the end of the last readable extent.
+        # A sentinel in the test mask only keeps the final bad sector in
+        # scope. Both the real input length and --size still stop at N.
+        rows.append(f"{N*B} {B} +")
     faults = folder / "mask.map"
     faults.write_text("\n".join(rows) + "\n", encoding="ascii")
     out, progress = folder / "gnu.img", folder / "gnu.map"
-    subprocess.run(["ddrescue", "--quiet", "--test-mode="+str(faults), f"--extend-outfile={N*B}",
+    subprocess.run(["ddrescue", "--quiet", "--test-mode="+str(faults),
+                    f"--size={N*B}", f"--extend-outfile={N*B}",
                     str(source), str(out), str(progress)], check=True, timeout=120)
     return inspect(truth, files, out, progress, PERMANENT)
 
