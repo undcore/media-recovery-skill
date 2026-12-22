@@ -10,6 +10,10 @@
 !/.agents/skills/media-recovery/scripts/triage.py
 !/.agents/skills/media-recovery/scripts/rescue.py
 !/.agents/skills/media-recovery/scripts/device.py
+!/.agents/skills/media-recovery/scripts/win_disk.py
+!/.agents/skills/media-recovery/scripts/windows.py
+!/tools/windows_lab.py
+!/tests/test_windows.py
 !/tests/test_device.py
 !/tools/vm/build.sh
 !/tools/vm/init
