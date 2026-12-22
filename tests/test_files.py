@@ -127,3 +127,16 @@ class Files(unittest.TestCase):
         self.assertNotIn(b"PRIVATE", p.stdout+p.stderr)
         self.assertNotIn(b"NOTES", p.stdout+p.stderr)
         self.assertEqual(self.rows()[0]["status"], "not_found")
+
+    def test_bytes_are_independent_of_verification(self):
+        result = recover(self.raw, self.dest, complete=True, targets=["NOTES.TXT","PHOTO.BMP"],
+                         hashes={"NOTES.TXT":rescue.digest(self.files[0][-1]), "PHOTO.BMP":"0"*64})
+        self.assertEqual(result["hash_counts"], {"match":1, "mismatch":1})
+        self.assertEqual(result["status_counts"], {"covered":2})
+
+    def test_torn_ntfs_record(self):
+        record = bytearray(1024)
+        record[:8] = b"FILE\x30\0\3\0"
+        record[510] = 1
+        with self.assertRaisesRegex(Stop, "torn_record"):
+            object.__new__(Volume).record(record, 0)

@@ -144,10 +144,18 @@ def populate(root):
     (root / "batch").mkdir()
     for i in range(100):
         (root / f"batch/item{i:03}.bin").write_bytes(rnd.randbytes(16000+i*13))
+    recycle = root / "$Recycle.Bin" / "sample"
+    recycle.mkdir(parents=True, exist_ok=True)
+    hint = "old/folder/report.pdf\0".encode("utf-16le")
+    payload = truth["alpha/doc.pdf"]
+    (recycle / "$RABC123.pdf").write_bytes(payload)
+    (recycle / "$IABC123.pdf").write_bytes(struct.pack("<QQQI", 2, len(payload), 0, len(hint)//2)+hint)
     deleted = root / "alpha/deleted.bin"
-    deleted.write_bytes(rnd.randbytes(23579))
+    removed = rnd.randbytes(23579)
+    deleted.write_bytes(removed)
+    record_id = deleted.stat().st_ino & ((1 << 48)-1)
     deleted.unlink()
-    return truth, pieces
+    return truth, pieces, removed, record_id
 
 
 def selective(folder, fs, vhd, raw, truth, split):
@@ -173,8 +181,9 @@ def selective(folder, fs, vhd, raw, truth, split):
 
     def extract(tag, job=None):
         out = folder / tag
-        recover(base, out, table=table, targets=selected, patch=job, paired=job is not None,
-                verify=True)
+        hashes = {name:hashlib.sha256(truth[name]).hexdigest() for name in selected}
+        report = recover(base, out, table=table, targets=selected, patch=job, paired=job is not None,
+                         verify=True, hashes=hashes)
         rows = json.loads((out / "index.json").read_text())["files"]
         expect([r["name"] for r in rows] == selected, "selection")
         matches = 0
@@ -189,9 +198,16 @@ def selective(folder, fs, vhd, raw, truth, split):
                 expect(row["status"] == "incomplete", "unresolved")
                 expect(data == b"".join(expected[p:p+n] for p,n in row["logical_pieces"]),
                        "partial data mismatch")
+        expect(report["hash_counts"] == {"match":matches}, "trusted hash mismatch")
         return out, rows, matches
 
     out, _, before = extract("before")
+    recycled = folder / "recycle"
+    recover(base, recycled, table=table, targets=["$Recycle.Bin/sample/$RABC123.pdf"])
+    hint = json.loads((recycled / "index.json").read_text())["files"][0]
+    expect(hint.get("recycle_name_hint") == "old/folder/report.pdf", "recycle match")
+    expect((recycled / hint["output"]).read_bytes() == truth["alpha/doc.pdf"], "recycle bytes")
+    print(fs, "synthetic recycle pair matched")
     expect(before == len(selected)-3, "offline count")
     job = folder / "patch"
     requested = ranges(out / "missing.json", SIZE, 512)
@@ -322,7 +338,7 @@ def batch(folder, fs, vhd, raw):
 def run(folder, fs):
     vhd = folder / "sample.vhd"
     with formatted(vhd, fs) as root:
-        truth, pieces = populate(root)
+        truth, pieces, removed, record_id = populate(root)
     raw = vhd.read_bytes()[:SIZE]
     where = [raw.index(piece) for piece in pieces]
     breaks = sum(b != a+len(pieces[0]) for a, b in zip(where, where[1:]))
@@ -340,14 +356,20 @@ def run(folder, fs):
     if fs == "NTFS":
         print("NTFS actual deletion: retained name candidate",
               any(e.name == "alpha/deleted.bin" and e.deleted for e in entries))
-        print("NTFS actual deletion: remaining name markers", raw.count("deleted.bin".encode("utf-16le")))
-        probe = raw.find("deleted.bin".encode("utf-16le"))
-        if probe > 0 and raw[probe//1024*1024:probe//1024*1024+4] == b"FILE":
-            record = raw[probe//1024*1024:probe//1024*1024+1024]
+        print("NTFS deleted payload retained contiguously", removed in raw)
+        from volumes import subset
+        first = volume.read(u(volume.boot, 48, 8)*volume.cluster, 1024)
+        layout = volume.record(first, 0)[3][1]
+        record = b"".join(volume.read(a,n) for a,n in subset(layout, record_id*1024, 1024))
+        if record[:4] == b"FILE":
             from device import Stop
             try:
                 _, flags, names, data = volume.record(record, u(record, 44))
                 print("Removed record flags, name count, data present", flags, len(names), data is not None)
+                print("Retained filename exact", any(n == "deleted.bin" for _, _, n in names))
+                if data:
+                    actual = data[2] if data[2] is not None else b"".join(volume.read(a,n) for a,n in data[1])
+                    print("Deleted data exact", removed == actual)
             except Stop as error:
                 print("Removed record unavailable", str(error))
     expect(volume.fs == fs and breaks == 7, "expected FS and split file")

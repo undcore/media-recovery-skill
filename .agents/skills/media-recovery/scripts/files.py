@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 
@@ -196,10 +197,14 @@ def new_output(out):
 
 
 def recover(path, out, *, table=None, complete=False, targets=None, catalog=False, unit=512,
-            offset=None, patch=None, paired=False, deleted=False, verify=False):
+            offset=None, patch=None, paired=False, deleted=False, verify=False, hashes=None):
     guard((table is not None) != complete and unit in (512, 4096), "coverage_required")
     guard((patch is not None) == paired and (not patch or table), "review_patch_pair")
     guard(catalog != (targets is not None), "select_files")
+    if hashes is not None:
+        guard(not catalog and isinstance(hashes, dict) and hashes and
+              all(isinstance(h, str) and re.fullmatch("[A-Fa-f0-9]{64}", h)
+                  for h in hashes.values()), "invalid_hashes")
     if not catalog:
         guard(isinstance(targets, list) and targets and all(isinstance(t, str) and t for t in targets)
               and len(set(targets)) == len(targets), "invalid_targets")
@@ -230,10 +235,17 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
                     missing.append(gaps)
                 if not left or left < item.size:
                     extract(image, item, out, i, row, verify)
+                    if not left and hashes and name in hashes:
+                        row["hash_check"] = ("match" if row["sha256"] == hashes[name].lower()
+                                             else "mismatch")
             rows.append(row)
         image.verify()
         summary = dict(filesystem=volume.fs, metadata_skipped=volume.skipped, catalog=catalog,
                        status_counts=dict(Counter(r["status"] for r in rows)),
+                       format_counts=dict(Counter(r["format"]["check"] for r in rows if "format" in r)),
+                       hash_counts=dict(Counter(r["hash_check"] for r in rows if "hash_check" in r)),
+                       extension_mismatches=sum(r.get("format", {}).get("extension_matches") is False
+                                                for r in rows),
                        targets_with_gaps=len(missing), patch_used=bool(patch))
         if missing:
             write_json(out / "missing.json", missing)
@@ -258,11 +270,12 @@ def main():
     p.add_argument("--confirm-pair", action="store_true")
     p.add_argument("--deleted", action="store_true")
     p.add_argument("--verify", action="store_true")
+    p.add_argument("--hashes", type=Path)
     a = p.parse_args()
     try:
         if a.carve:
             from formats import carve
-            guard(not (a.patch or a.confirm_pair or a.deleted or a.offset is not None),
+            guard(not (a.patch or a.confirm_pair or a.deleted or a.offset is not None or a.hashes),
                   "carve_base_only")
             with ExitStack() as stack:
                 image = Image(stack, a.image, a.table, a.unit)
@@ -275,9 +288,11 @@ def main():
         result = recover(a.image, a.out, table=a.table, complete=a.complete,
                          targets=read_json(a.select) if a.select else None, catalog=a.catalog,
                          unit=a.unit, offset=a.offset, patch=a.patch, paired=a.confirm_pair,
-                         deleted=a.deleted, verify=a.verify)
+                         deleted=a.deleted, verify=a.verify, hashes=read_json(a.hashes) if a.hashes else None)
         print(json.dumps(result))
-        return int(bool(set(result["status_counts"])-{"covered"}))
+        return int(bool(set(result["status_counts"])-{"covered"} or
+                        "mismatch" in result["hash_counts"] or result["extension_mismatches"] or
+                        set(result["format_counts"]) & {"failed", "dependency_missing", "locked"}))
     except Stop as exc:
         print(json.dumps(dict(stopped=str(exc))), file=sys.stderr)
     except (ValueError, OSError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
