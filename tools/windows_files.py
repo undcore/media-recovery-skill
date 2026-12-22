@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import struct
 import subprocess
 import tempfile
 
@@ -60,6 +61,60 @@ def formatted(path, fs):
         """)
 
 
+def compound():
+    """Minimal synthetic HWP stream layout for structural checks only."""
+    end, free = 0xfffffffe, 0xffffffff
+    header = bytearray(512)
+    header[:8] = bytes.fromhex("d0cf11e0a1b11ae1")
+    struct.pack_into("<5H", header, 24, 62, 3, 0xfffe, 9, 6)
+    struct.pack_into("<9I", header, 40, 0, 1, 1, 0, 4096, end, 0, end, 0)
+    struct.pack_into("<109I", header, 76, 0, *([free]*108))
+    fat = [0xfffffffd, 2, end]
+    for start in (3, 11, 19):
+        fat.extend([*range(start+1, start+8), end])
+    directory = bytearray(1024)
+
+    def record(i, name, kind, start=end, size=0, left=free, right=free, child=free):
+        label = (name+"\0").encode("utf-16le")
+        off = i*128
+        directory[off:off+len(label)] = label
+        struct.pack_into("<HBBIII", directory, off+64, len(label), kind, 1, left, right, child)
+        struct.pack_into("<IQ", directory, off+116, start, size)
+
+    record(0, "Root Entry", 5, child=2)
+    record(1, "DocInfo", 2, 11, 4096)
+    record(2, "BodyText", 1, left=1, right=3, child=4)
+    record(3, "FileHeader", 2, 3, 4096)
+    record(4, "Section0", 2, 19, 4096)
+    return bytes(header + struct.pack("<128I", *fat, *([free]*(128-len(fat)))) + directory
+                 + b"HWP Document File".ljust(4096, b"\0") + bytes(8192))
+
+
+def media():
+    from PIL import Image
+    from pypdf import PdfWriter
+    import av
+    jpeg, pdf, mp4 = io.BytesIO(), io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (64, 64), (20, 45, 200)).save(jpeg, format="JPEG")
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=200)
+    writer.write(pdf)
+    with av.open(mp4, mode="w", format="mp4") as container:
+        stream = container.add_stream("mpeg4", rate=8)
+        stream.width = stream.height = 64
+        stream.pix_fmt = "yuv420p"
+        for i in range(12):
+            frame = av.VideoFrame(64, 64, "yuv420p")
+            for plane in frame.planes:
+                plane.update(bytes([20+i*10])*plane.buffer_size)
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    return {"alpha/photo.txt":jpeg.getvalue(), "alpha/doc.pdf":pdf.getvalue(),
+            "alpha/movie.mp4":mp4.getvalue(), "alpha/layout.hwp":compound()}
+
+
 def populate(root):
     rnd = random.Random(824)
     truth = {
@@ -71,6 +126,7 @@ def populate(root):
         "alpha/empty.txt": b"",
         "alpha/slow.bin": rnd.randbytes(66013),
     }
+    truth.update(media())
     for folder in ("alpha", "beta"):
         (root / folder).mkdir()
     for name, data in truth.items():
@@ -85,6 +141,9 @@ def populate(root):
             os.fsync(out.fileno())
         (root / f"padding{i}.bin").write_bytes(rnd.randbytes(2*MB))
     truth["alpha/split.bin"] = b"".join(pieces)
+    (root / "batch").mkdir()
+    for i in range(100):
+        (root / f"batch/item{i:03}.bin").write_bytes(rnd.randbytes(16000+i*13))
     deleted = root / "alpha/deleted.bin"
     deleted.write_bytes(rnd.randbytes(23579))
     deleted.unlink()
@@ -162,6 +221,12 @@ def selective(folder, fs, vhd, raw, truth, split):
         result = execute(disk, disk.token, True, wanted=requested, resume=True, refine=True)
         expect(result["selected_pending"] == 512, "bad sector")
     _, rows, after = extract("after", job)
+    checks = {r["name"]:r.get("format") for r in rows}
+    for name, status in (("photo.txt","decoded"), ("movie.mp4","video_decoded"),
+                         ("doc.pdf","structure"), ("layout.hwp","structure")):
+        expect(checks["alpha/"+name]["check"] == status, "format check: "+name)
+    expect(checks["alpha/photo.txt"]["extension_matches"] is False, "mislabeled JPEG")
+    print(fs, "JPEG and video decoded, PDF and synthetic HWP layout checked")
     expect(sum(n for p,n in successful) == 12288 and after == len(selected)-1, "recovery")
     partial = [r for r in rows if r["status"] == "incomplete"]
     expect(len(partial) == 1 and partial[0]["name"] == "alpha/damaged.bin"
@@ -170,6 +235,88 @@ def selective(folder, fs, vhd, raw, truth, split):
            "source mutated")
     print(fs, "selected", len(selected), "exact before/sweep/refine", before, swept, after,
           "requested unique 12800, recovered 12288, missing 512, false successes 0")
+
+
+def batch(folder, fs, vhd, raw):
+    """Use known payload bytes as an independent oracle, without consulting the parser."""
+    rnd = random.Random(824)
+    for n in (258111, 310077, 44001, 51771, 66013):
+        rnd.randbytes(n)
+    for _ in range(8):
+        rnd.randbytes(128*1024)
+        rnd.randbytes(2*MB)
+    truth = {f"batch/item{i:03}.bin":rnd.randbytes(16000+i*13) for i in range(100)}
+    selected = list(truth)[:80]
+    previous = bytearray(raw)
+    holes, transient, permanent = [], set(), set()
+    for i, data in enumerate(truth.values()):
+        if i < 32:
+            continue
+        p = raw.index(data)+4096
+        holes.append(p)
+        previous[p:p+4096] = bytes(4096)
+        if 56 <= i < 72:
+            transient.add(p)
+        if 72 <= i < 80:
+            permanent.add(p+512)
+    cursor, lines = 0, ["0 ? 1"]
+    for a in sorted(holes):
+        lines.extend([f"{cursor} {a-cursor} +", f"{a} 4096 ?"])
+        cursor = a+4096
+    lines.append(f"{cursor} {SIZE-cursor} +")
+    table, base = folder/"batch.map", folder/"batch.img"
+    table.write_text("\n".join(lines)+"\n")
+    base.write_bytes(previous)
+    job = folder/"batch-job"
+
+    def check_files(tag, patch=None):
+        out = folder/tag
+        recover(base, out, table=table, targets=selected, patch=patch, paired=patch is not None)
+        rows = json.loads((out/"index.json").read_text())["files"]
+        expect([r["name"] for r in rows] == selected, "batch selection")
+        ok = 0
+        for r in rows:
+            data = (out/r["output"]).read_bytes()
+            original = truth[r["name"]]
+            if r["status"] == "covered":
+                expect(original == data, "incorrect full file")
+                ok += 1
+            else:
+                expect(data == b"".join(original[p:p+n] for p,n in r["logical_pieces"]),
+                       "incorrect fragments")
+        return ok
+
+    expect(check_files("batch-start") == 32, "batch baseline")
+    scope = ranges(folder/"batch-start"/"missing.json", SIZE, 512)
+    expect(scope.prefix[-1] == 48*4096 and all(not scope.contains(p) for p in holes[48:]),
+           "other files selected")
+    requested = 0
+    original_hash = hashlib.sha256(vhd.read_bytes()).digest()
+    with mounted(vhd):
+        disk = WindowsDisk(job, vhd=vhd)
+        read = disk.read
+
+        def fault(p, n):
+            nonlocal requested
+            requested += n
+            expect(scope.before(p+n)-scope.before(p) == n, "outside selection")
+            if p in transient:
+                transient.remove(p)
+                raise win_error(1117)
+            if any(p <= a < p+n for a in permanent):
+                raise win_error(23)
+            return read(p,n)
+
+        disk.read = fault
+        r = execute(disk, disk.token, True, wanted=scope)
+        expect(r["errors"] == 24 and check_files("batch-pass", job) == 56, "batch sweep")
+        r = execute(disk, disk.token, True, wanted=scope, resume=True, refine=True)
+        expect(r["selected_pending"] == 8*512 and check_files("batch-final", job) == 72,
+               "batch final")
+    expect(original_hash == hashlib.sha256(vhd.read_bytes()).digest() and
+           base.read_bytes() == previous, "batch mutation")
+    print(fs, "batch 80/100 selected, exact 32 -> 56 -> 72, partial 8, unselected reads 0,",
+          "unique scope 196608, requested including retries", requested)
 
 
 def run(folder, fs):
@@ -188,6 +335,12 @@ def run(folder, fs):
 
     volume = Volume(Check(), u(raw, 454)*512, u(raw, 458)*512)
     entries = volume.scan()
+    expect(not any(e.name == "alpha/deleted.bin" and not e.deleted for e in entries),
+           "deleted listed as live")
+    if fs == "NTFS":
+        expect(any(e.name == "alpha/deleted.bin" and e.deleted for e in entries),
+               "deleted record not found")
+        print("NTFS removed file classified as a candidate")
     expect(volume.fs == fs and breaks == 7, "expected FS and split file")
     found = {e.name:e for e in entries if not e.deleted}
     print("Catalog targets found:", len(set(truth) & found.keys()), "skipped:", volume.skipped)
@@ -196,6 +349,7 @@ def run(folder, fs):
         data = entry.inline if entry.inline is not None else b"".join(raw[a:a+n] for a,n in entry.runs)
         expect(data == expected, "file mismatch")
     selective(folder, fs, vhd, raw, truth, where)
+    batch(folder, fs, vhd, raw)
 
 
 if __name__ == "__main__":
