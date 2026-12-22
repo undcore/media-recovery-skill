@@ -14,6 +14,7 @@ class Entry:
     runs: list
     inline: bytes | None = None
     deleted: bool = False
+    metadata_only: bool = False
 
 
 def u(buf, pos, n=4):
@@ -123,7 +124,14 @@ class Volume:
                     names.append((u(value, 0, 6), u(value, 6, 2), name))
             else:
                 guard(data is None, "multiple_streams")
-                data = self.runlist(attr) if attr[8] else (n, [], value)
+                try:
+                    data = self.runlist(attr) if attr[8] else (n, [], value)
+                except Stop:
+                    if flags & 1:
+                        raise
+                    # A removed record may retain a name after the allocation is gone.
+                    # Never turn these offsets into a read request.
+                    data = (None, [], None)
         return seq, flags, names, data
 
     def ntfs(self):
@@ -153,9 +161,9 @@ class Volume:
                 if flags & 2:
                     if flags & 1 and names:
                         dirs[index] = (seq, names[0])
-                elif data is not None:
+                elif data is not None or not flags & 1:
                     for ref in names:
-                        files.append((ref, data, not flags & 1))
+                        files.append((ref, data or (None, [], None), not flags & 1))
             except (Stop, UnicodeError):
                 self.skipped += 1
         guard(5 in dirs, "missing_root")
@@ -170,7 +178,7 @@ class Volume:
                         break
                     parent, version, label = dirs[parent][1]
                     parts.append(component(label))
-                result.append(Entry("/".join(reversed(parts)), *data, deleted))
+                result.append(Entry("/".join(reversed(parts)), *data, deleted, data[0] is None))
             except Stop:
                 self.skipped += 1
         return result

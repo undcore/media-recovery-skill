@@ -223,6 +223,9 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
                 rows.append(dict(name=name, status="ambiguous" if counts[name] else "not_found"))
                 continue
             item = by_name[name]
+            if item.metadata_only:
+                rows.append(dict(name=name, status="deleted_name_only"))
+                continue
             gaps = [[a, n] for a, n, ok in segments(image, item) if not ok]
             left = sum(n for _, n in gaps)
             status = "candidate" if item.deleted else "incomplete" if left else "covered"

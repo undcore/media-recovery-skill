@@ -152,10 +152,13 @@ def populate(root):
     (recycle / "$IABC123.pdf").write_bytes(struct.pack("<QQQI", 2, len(payload), 0, len(hint)//2)+hint)
     deleted = root / "alpha/deleted.bin"
     removed = rnd.randbytes(23579)
-    deleted.write_bytes(removed)
+    with deleted.open("xb") as f:
+        f.write(removed)
+        f.flush()
+        os.fsync(f.fileno())
     record_id = deleted.stat().st_ino & ((1 << 48)-1)
     deleted.unlink()
-    return truth, pieces, removed, record_id
+    return truth, pieces, removed, record_id, (root/"alpha/slow.bin").stat().st_ino & ((1 << 48)-1)
 
 
 def selective(folder, fs, vhd, raw, truth, split):
@@ -338,7 +341,7 @@ def batch(folder, fs, vhd, raw):
 def run(folder, fs):
     vhd = folder / "sample.vhd"
     with formatted(vhd, fs) as root:
-        truth, pieces, removed, record_id = populate(root)
+        truth, pieces, removed, record_id, retained_id = populate(root)
     raw = vhd.read_bytes()[:SIZE]
     where = [raw.index(piece) for piece in pieces]
     breaks = sum(b != a+len(pieces[0]) for a, b in zip(where, where[1:]))
@@ -354,24 +357,33 @@ def run(folder, fs):
     expect(not any(e.name == "alpha/deleted.bin" and not e.deleted for e in entries),
            "deleted listed as live")
     if fs == "NTFS":
-        print("NTFS actual deletion: retained name candidate",
-              any(e.name == "alpha/deleted.bin" and e.deleted for e in entries))
-        print("NTFS deleted payload retained contiguously", removed in raw)
         from volumes import subset
         first = volume.read(u(volume.boot, 48, 8)*volume.cluster, 1024)
         layout = volume.record(first, 0)[3][1]
-        record = b"".join(volume.read(a,n) for a,n in subset(layout, record_id*1024, 1024))
-        if record[:4] == b"FILE":
-            from device import Stop
-            try:
-                _, flags, names, data = volume.record(record, u(record, 44))
-                print("Removed record flags, name count, data present", flags, len(names), data is not None)
-                print("Retained filename exact", any(n == "deleted.bin" for _, _, n in names))
-                if data:
-                    actual = data[2] if data[2] is not None else b"".join(volume.read(a,n) for a,n in data[1])
-                    print("Deleted data exact", removed == actual)
-            except Stop as error:
-                print("Removed record unavailable", str(error))
+        sample = folder/"deleted.img"
+        sample.write_bytes(raw)
+        before = folder/"real-delete"
+        recover(sample, before, complete=True, deleted=True, targets=["alpha/deleted.bin"])
+        actual = json.loads((before/"index.json").read_text())["files"][0]
+        expect(actual["status"] != "covered" and not (before/"missing.json").exists(),
+               "deleted reported as live")
+        exact = "output" in actual and (before/actual["output"]).read_bytes() == removed
+        print("NTFS Windows deletion:", actual["status"], "payload exact:", exact)
+        # Independent positive control. Clear only the in-use bit on a disposable
+        # offline copy of a known intact record, never the mounted VHD.
+        pos = next(subset(layout, retained_id*1024+22, 2))[0]+volume.offset
+        with sample.open("r+b") as f:
+            f.seek(pos)
+            flags = f.read(2)
+            expect(flags[0] & 1, "expected active record")
+            f.seek(pos)
+            f.write(bytes([flags[0] & 254]))
+        after = folder/"retained"
+        recover(sample, after, complete=True, deleted=True, targets=["alpha/slow.bin"])
+        row = json.loads((after/"index.json").read_text())["files"][0]
+        expect(row["status"] == "candidate" and
+               (after/row["output"]).read_bytes() == truth["alpha/slow.bin"], "retained record")
+        print("NTFS simulated inactive record with intact runs: candidate bytes match")
     expect(volume.fs == fs and breaks == 7, "expected FS and split file")
     found = {e.name:e for e in entries if not e.deleted}
     print("Catalog targets found:", len(set(truth) & found.keys()), "skipped:", volume.skipped)
