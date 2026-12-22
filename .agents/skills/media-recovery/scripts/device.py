@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -206,7 +207,7 @@ def output(disk, resume):
 
 def commit(directory, image, key, segments, reason):
     os.fsync(image.fileno())
-    lines = [f"# p1-v1 {key} {reason}\n", "0 ? 1\n"]
+    lines = [f"# p1-v1 {key} {reason}\n", "0 + 1\n" if reason == "finished" else "0 ? 1\n"]
     for pos, size, state, checksum in segments:
         lines.append(f"{pos} {size} {state} # {checksum}\n")
     body = "".join(lines).encode("ascii")
@@ -381,7 +382,7 @@ def main():
         disk = Disk(args.source, args.job)
         if args.action == "inspect":
             print(json.dumps(dict(bus=disk.bus, capacity=disk.size, logical_sector=disk.unit,
-                                  confirm=disk.token, free=shutil_free(disk.job.parent))))
+                                  confirm=disk.token, free=shutil.disk_usage(disk.job.parent).free)))
             return 0
         signal.signal(signal.SIGINT, pause)
         signal.signal(signal.SIGTERM, pause)
@@ -394,11 +395,6 @@ def main():
     except (OSError, ValueError, TypeError, OverflowError):
         print('{"stopped":"check_device_or_destination"}', file=sys.stderr)
     return 2
-
-
-def shutil_free(path):
-    import shutil
-    return shutil.disk_usage(path).free
 
 
 if __name__ == "__main__":
