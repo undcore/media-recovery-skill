@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
+import struct
 import tempfile
 
 from recovery_lab import expect, make_volume
@@ -18,7 +19,11 @@ def storage(path, script):
 @contextmanager
 def mounted(path):
     try:
-        storage(path, "Mount-DiskImage -ImagePath $env:TEST_VHD -Access ReadOnly -NoDriveLetter")
+        storage(path, """
+        Mount-DiskImage -ImagePath $env:TEST_VHD -Access ReadOnly -NoDriveLetter | Out-Null
+        Update-HostStorageCache
+        Get-Disk | Format-Table Number,BusType,IsReadOnly,IsOffline,Size
+        """)
         yield
     finally:
         storage(path, """
@@ -30,11 +35,18 @@ def mounted(path):
 
 
 def run(folder):
-    truth, _ = make_volume(folder / "truth.raw")
+    volume, _ = make_volume(folder / "truth.raw")
+    raw = bytearray(32 << 20)
+    struct.pack_into("<I", raw, 440, 0x12635478)
+    struct.pack_into("<B3sB3sII", raw, 446, 0, bytes(3), 0x0e, bytes(3), 2048, len(volume)//512)
+    raw[510:512] = b"\x55\xaa"
+    raw[1 << 20:(1 << 20)+len(volume)] = volume
+    struct.pack_into("<I", raw, (1 << 20)+28, 2048)
+    truth = bytes(raw)
     vhd = folder / "synthetic.vhd"
     # Create only a new fixed container. No select, format or partition commands.
     script = folder / "create.txt"
-    script.write_text(f'create vdisk file="{vhd}" maximum=16 type=fixed\n', encoding="ascii")
+    script.write_text(f'create vdisk file="{vhd}" maximum=32 type=fixed\n', encoding="ascii")
     subprocess.run(["diskpart.exe", "/s", str(script)], check=True, timeout=60)
     expect(vhd.stat().st_size == len(truth)+512, "VHD size")
     with vhd.open("r+b") as stream:
