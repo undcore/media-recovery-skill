@@ -11,6 +11,9 @@ import tempfile
 
 from windows_lab import mounted, storage, expect
 from volumes import Volume, u
+from files import recover
+from windows import ranges, execute
+from win_disk import WindowsDisk, win_error
 
 MB = 1 << 20
 SIZE = 128*MB
@@ -88,6 +91,87 @@ def populate(root):
     return truth, pieces
 
 
+def selective(folder, fs, vhd, raw, truth, split):
+    selected = [n for n in truth if n not in ("alpha/slow.bin", "beta/shared.bin")]
+    temp = raw.index(truth["alpha/temporary.bin"])+4096
+    damaged = raw.index(truth["alpha/damaged.bin"])+4096
+    slow = raw.index(truth["alpha/slow.bin"])+4096
+    holes = [(temp, 4096), (damaged, 8192), (slow, 4096), (split[5]+512, 512)]
+    previous = bytearray(raw)
+    cursor, intervals = 0, []
+    for a, n in sorted(holes):
+        expect(a % 512 == 0 and cursor < a, "sector boundaries")
+        intervals.extend([[cursor, a, "+"], [a, a+n, "?"]])
+        previous[a:a+n] = bytes(n)
+        cursor = a+n
+    intervals.append([cursor, SIZE, "+"])
+    lost = sum(n for a, n in holes)
+    table, base = folder / "map.json", folder / "old.img"
+    table.write_text(json.dumps(dict(disk_size=SIZE, intervals=intervals,
+                         stats=dict(untested_bytes=lost, rescued_bytes=SIZE-lost,
+                                    bad_bytes=0, skipped_bytes=0))))
+    base.write_bytes(previous)
+
+    def extract(tag, job=None):
+        out = folder / tag
+        recover(base, out, table=table, targets=selected, patch=job, paired=job is not None,
+                verify=True)
+        rows = json.loads((out / "index.json").read_text())["files"]
+        expect([r["name"] for r in rows] == selected, "selection")
+        matches = 0
+        for row in rows:
+            expected = truth[row["name"]]
+            data = (out / row["output"]).read_bytes()
+            if row["status"] == "covered":
+                expect(data == expected and row["sha256"] == hashlib.sha256(expected).hexdigest(),
+                       "false success")
+                matches += 1
+            else:
+                expect(row["status"] == "incomplete", "unresolved")
+                expect(data == b"".join(expected[p:p+n] for p,n in row["logical_pieces"]),
+                       "partial data mismatch")
+        return out, rows, matches
+
+    out, _, before = extract("before")
+    expect(before == len(selected)-3, "offline count")
+    job = folder / "patch"
+    requested = ranges(out / "missing.json", SIZE, 512)
+    expect(requested.prefix[-1] == 12800 and not requested.contains(slow), "incorrect scope")
+    original = hashlib.sha256(vhd.read_bytes()).digest()
+    with mounted(vhd):
+        disk = WindowsDisk(job, vhd=vhd)
+        read = disk.read
+        failed, successful = False, []
+
+        def faults(p, n):
+            nonlocal failed
+            expect(requested.before(p+n)-requested.before(p) == n, "unrequested sector")
+            if p <= temp < p+n and not failed:
+                failed = True
+                raise win_error(1117)
+            if p <= damaged+1536 < p+n:
+                raise win_error(23)
+            successful.append((p,n))
+            return read(p,n)
+
+        disk.read = faults
+        first = execute(disk, disk.token, True, wanted=requested)
+        expect(first["errors"] == 2 and first["new_source_bytes"] == 512, "sweep")
+        _, _, swept = extract("sweep", job)
+        expect(swept == before+1, "split recovery")
+        result = execute(disk, disk.token, True, wanted=requested, resume=True, refine=True)
+        expect(result["selected_pending"] == 512, "bad sector")
+    _, rows, after = extract("after", job)
+    expect(sum(n for p,n in successful) == 12288 and after == len(selected)-1, "recovery")
+    partial = [r for r in rows if r["status"] == "incomplete"]
+    expect(len(partial) == 1 and partial[0]["name"] == "alpha/damaged.bin"
+           and partial[0]["missing_bytes"] == 512, "unmarked loss")
+    expect(base.read_bytes() == previous and hashlib.sha256(vhd.read_bytes()).digest() == original,
+           "source mutated")
+    print(fs, "selected", len(selected), "exact before/sweep/refine", before, swept, after,
+          "requested unique 12800, recovered 12288, missing 512, false successes 0")
+
+
 def run(folder, fs):
     vhd = folder / "sample.vhd"
     with formatted(vhd, fs) as root:
@@ -111,6 +195,7 @@ def run(folder, fs):
         entry = found[name]
         data = entry.inline if entry.inline is not None else b"".join(raw[a:a+n] for a,n in entry.runs)
         expect(data == expected, "file mismatch")
+    selective(folder, fs, vhd, raw, truth, where)
 
 
 if __name__ == "__main__":
