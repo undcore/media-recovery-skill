@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".agents/skills/media-recovery/scripts"))
 import win_disk
 import windows as win
+import triage
 from device import Stop, MIB
 
 
@@ -85,6 +86,8 @@ class Windows(unittest.TestCase):
                          ("provisional", MIB, 2*MIB))
         self.assertEqual(self.disk.requests, [(MIB, MIB), (2*MIB, MIB)])
         self.assertEqual(self.out.read_bytes(), b"b"*MIB+b"a"*(2*MIB))
+        summary = triage.read_map(self.disk.job / "progress.map")
+        self.assertEqual((summary["provisional_bytes"], summary["source_bytes"]), (MIB, 2*MIB))
         self.assertEqual(self.base.read_bytes(), b"b"*MIB+b"z"*(2*MIB))
         with self.assertRaises(Stop):
             self.copy(resume=True)
@@ -92,6 +95,14 @@ class Windows(unittest.TestCase):
         self.map.write_text(json.dumps(self.data))
         with self.assertRaises(Stop):
             self.copy(resume=True, **self.legacy)
+
+    def test_offline_plan(self):
+        self.base.write_bytes(b"z"*self.disk.size)
+        targets = self.root / "spans.json"
+        targets.write_text("[[[0,512],[1048575,2]]]")
+        r = win.offline(self.base, self.map, 512, targets, None)
+        self.assertEqual((r["provisional_bytes"], r["unconfirmed_bytes"]), (1024, 512))
+        self.assertFalse(self.disk.job.exists())
 
     def test_legacy_validation(self):
         self.base.write_bytes(b"b"*self.disk.size)

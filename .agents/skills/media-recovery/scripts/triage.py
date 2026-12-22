@@ -115,9 +115,15 @@ def read_map(path, ranges=None, details=False):
               "/": "non_scraped", "-": "bad"}
     counts = dict.fromkeys(states.values(), 0)
     header = False
+    provisional = None
     first = end = None
     starts, ends = [], []
     for line in lines(path):
+        if line.startswith("# windows-v1-legacy "):
+            require(not header and provisional is None)
+            marker = line.split()[-1]
+            require(marker.startswith("provisional_bytes="))
+            provisional = number(marker.split("=")[1])
         fields = line.partition("#")[0].split()
         if not fields:
             continue
@@ -139,6 +145,10 @@ def read_map(path, ranges=None, details=False):
             starts.append(start)
             ends.append(end)
     result = summarize(counts)
+    if provisional is not None:
+        require(provisional <= counts["finished"])
+        result.update(provisional_bytes=provisional,
+                      source_bytes=counts["finished"]-provisional)
     if ranges is not None:
         rows = [] if details else None
         result["targets"] = compare_ranges(read_json(ranges), first, end, starts, ends, rows)

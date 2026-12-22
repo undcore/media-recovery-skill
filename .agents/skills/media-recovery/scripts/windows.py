@@ -90,6 +90,22 @@ def plan(rows, wanted, avoid, old):
     return pieces, Spans(selected)
 
 
+def offline(base, legacy_map, unit, targets, skip):
+    """Estimate gaps without discovering a device or reading the image payload."""
+    guard(base and legacy_map and unit in (512, 4096), "offline_inputs_required")
+    info = check(base)
+    size = info.st_size
+    old = legacy(read_json(legacy_map), size, unit)
+    wanted = ranges(targets, size, unit) if targets else Spans([(0, size)])
+    avoid = ranges(skip, size, unit) if skip else Spans([])
+    _, selected = plan([(0, size, "?", "-")], wanted, avoid, old)
+    inherited = sum(old.before(b)-old.before(a) for a, b in
+                    zip(selected.edges[::2], selected.edges[1::2]))
+    return dict(requested_bytes=wanted.prefix[-1], avoided_bytes=wanted.prefix[-1]-selected.prefix[-1],
+                provisional_bytes=inherited, unconfirmed_bytes=selected.prefix[-1]-inherited,
+                image_newer_than_map=info.st_mtime_ns > check(legacy_map).st_mtime_ns)
+
+
 def publish(path, image, data):
     os.fsync(image.fileno())
     tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
@@ -147,7 +163,10 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 if binding:
                     guard(identity(stream, source=True) == binding[0], "base_changed")
                 rows = [(a, n, s.lstrip("!"), h) for a, n, s, h in rows]
-                note = f"{reason} provisional_bytes={old.count(rows)}"
+                provisional = old.count(rows)
+                if provisional and reason == "finished":
+                    reason = "provisional"
+                note = f"{reason} provisional_bytes={provisional}"
                 publish(path, image, device.checkpoint(key, rows, note, version))
 
             if resume:
@@ -194,9 +213,10 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
 
 def main():
     parser = Parser(prog="windows.py", description=__doc__)
-    parser.add_argument("action", choices=("inspect", "copy"))
-    parser.add_argument("job", type=Path)
-    source = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument("action", choices=("plan", "inspect", "copy"))
+    parser.add_argument("job", type=Path, nargs="?")
+    parser.add_argument("--unit", type=int, choices=(512, 4096))
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--number", type=int)
     source.add_argument("--vhd", type=Path)
     scope = parser.add_mutually_exclusive_group()
@@ -219,6 +239,12 @@ def main():
         stop = True
 
     try:
+        if args.action == "plan":
+            guard(not args.job and not args.vhd and args.number is None, "offline_only")
+            guard(args.ranges or args.whole, "selection_required")
+            print(json.dumps(offline(args.base, args.legacy_map, args.unit, args.ranges, args.avoid)))
+            return 0
+        guard(args.job and not args.unit, "job_required_use_detected_unit")
         disk = WindowsDisk(args.job, args.number, args.vhd)
         if args.action == "inspect":
             print(json.dumps(dict(capacity=disk.size, logical_sector=disk.unit,

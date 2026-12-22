@@ -10,7 +10,8 @@ import tempfile
 
 from recovery_lab import expect, make_volume
 from win_disk import WindowsDisk, win_error
-from windows import Spans, execute, Stop
+from windows import Spans, execute, Stop, offline
+from triage import read_map
 
 
 def storage(path, script):
@@ -52,6 +53,11 @@ def interrupted(folder, vhd, truth, files, whole):
     offsets = [mb+sector*512 for _, sectors, _ in selected for sector in sectors]
     wanted = Spans([(p, p+512) for p in offsets])
     slow = Spans([(offsets[-2], offsets[-1]+512)])
+    targets = folder / "targets.json"
+    targets.write_text(json.dumps([[[p, 512]] for p in offsets]))
+    estimate = offline(base, table, 512, targets, None)
+    expect(estimate["provisional_bytes"] == 512 and estimate["unconfirmed_bytes"] == 3072,
+           "offline estimate")
 
     def verify_files(count):
         with image.open("rb") as f:
@@ -137,12 +143,41 @@ def interrupted(folder, vhd, truth, files, whole):
         r = execute(disk, disk.token, True, wanted=whole, resume=True, refine=True, **legacy)
         expect(r["status"] == "partial" and r["selected_pending"] == 512, "isolation")
         expect(r["provisional_bytes"] == 2*mb, "provenance")
+        summary = read_map(job / "progress.map", targets)
+        expect(summary["provisional_bytes"] == 2*mb and summary["targets"]["covered"] == 7,
+               "provenance in offline report")
         recovered = image.read_bytes()
         expect(recovered[:bad] == truth[:bad] and recovered[bad+512:] == truth[bad+512:],
                "wrong recovered bytes")
         expect(recovered[bad:bad+512] == bytes(512) != truth[bad:bad+512], "incorrect hole")
         print("Injected transient + persistent errors: 33553920 matching, 512 missing, 2097152 provisional")
     expect(base.read_bytes() == previous, "prior image changed")
+
+
+def large_offsets(folder):
+    """Read only two sectors of a large, empty, dynamically allocated VHD."""
+    vhd = folder / "large.vhd"
+    script = folder / "expandable.txt"
+    script.write_text(f'create vdisk file="{vhd}" maximum=1048576 type=expandable\n', encoding="ascii")
+    subprocess.run(["diskpart.exe", "/s", str(script)], check=True, timeout=60)
+    original = vhd.read_bytes()
+    with mounted(vhd):
+        disk = WindowsDisk(folder / "large-job", vhd=vhd)
+        size = 1 << 40
+        expect(disk.size == size, "large capacity")
+        spans = Spans([(0, 512), (size-512, size)])
+        result = execute(disk, disk.token, True, wanted=spans)
+        expect(result["status"] == "partial" and result["new_source_bytes"] == 1024,
+               "sparse zeros counted as finished")
+        out = disk.job / "recovered.img"
+        expect(out.stat().st_size == size and out.stat().st_file_attributes & 0x200, "sparse output")
+        with out.open("rb") as image:
+            image.seek(size-512)
+            expect(image.read(512) == bytes(512), "last sector")
+        result = execute(disk, disk.token, True, wanted=spans, resume=True)
+        expect(result["read_requests"] == 0 and result["selected_pending"] == 0, "repeat selection")
+    expect(vhd.read_bytes() == original, "large VHD changed")
+    print("1 TiB dynamic VHD: first and last sector only, 1024 bytes counted, no repeat reads")
 
 
 def run(folder):
@@ -176,6 +211,7 @@ def run(folder):
         print("Clean 32 MiB Windows image matches every sector")
     interrupted(folder, vhd, truth, files, whole)
     expect(vhd.read_bytes() == original, "VHD changed")
+    large_offsets(folder)
 
 
 if __name__ == "__main__":
