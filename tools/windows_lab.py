@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from recovery_lab import expect, make_volume
-from win_disk import WindowsDisk
+from win_disk import WindowsDisk, PROBE
 
 
 def storage(path, script):
@@ -41,6 +41,7 @@ def run(folder):
         stream.write(truth)
     original = vhd.read_bytes()
     with mounted(vhd):
+        storage(vhd, "$env:MR_VHD=$env:TEST_VHD; $env:MR_DEST='C'; " + PROBE + " | Out-Null")
         disk = WindowsDisk(folder / "job", vhd=vhd)
         with disk.connect():
             expect(disk.read(0, 512) == truth[:512], "boot sector")
