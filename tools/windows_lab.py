@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import os
 import json
 import time
+import ctypes
 from pathlib import Path
 import subprocess
 import struct
@@ -171,6 +172,10 @@ def large_offsets(folder):
                "sparse zeros counted as finished")
         out = disk.job / "recovered.img"
         expect(out.stat().st_size == size and out.stat().st_file_attributes & 0x200, "sparse output")
+        high = ctypes.c_uint32()
+        allocated = ctypes.windll.kernel32.GetCompressedFileSizeW(str(out), ctypes.byref(high))
+        expect(high.value == 0 and 0 < allocated < 1 << 20, "unexpected NTFS allocation")
+        print("Sparse output allocation in bytes:", allocated)
         with out.open("rb") as image:
             image.seek(size-512)
             expect(image.read(512) == bytes(512), "last sector")

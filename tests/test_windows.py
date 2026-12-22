@@ -44,7 +44,7 @@ class Windows(unittest.TestCase):
                          intervals=[[0, MIB, "+"], [MIB, 3*MIB, "?"]])
         self.map.write_text(json.dumps(self.data))
         self.legacy = dict(base=self.base, legacy_map=self.map, accept=True)
-        stub = patch.object(win, "sparse")
+        stub = patch.object(win, "sparse", side_effect=lambda image, n: image.truncate(n))
         stub.start()
         self.addCleanup(stub.stop)
 

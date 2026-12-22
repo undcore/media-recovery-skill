@@ -82,6 +82,7 @@ def kernel():
         "DeviceIoControl": (w.BOOL, [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD,
                                      w.LPVOID, w.DWORD, ptr, w.LPVOID]),
         "SetFilePointerEx": (w.BOOL, [w.HANDLE, c.c_longlong, w.LPVOID, w.DWORD]),
+        "SetEndOfFile": (w.BOOL, [w.HANDLE]),
         "ReadFile": (w.BOOL, [w.HANDLE, w.LPVOID, w.DWORD, ptr, w.LPVOID]),
     }
     for name, (restype, args) in specs.items():
@@ -90,12 +91,17 @@ def kernel():
     return k
 
 
-def sparse(image):
+def sparse(image, size):
     import msvcrt
     returned = w.DWORD()
     # FSCTL_SET_SPARSE on the newly created NTFS destination file only.
-    guard(kernel().DeviceIoControl(msvcrt.get_osfhandle(image.fileno()), 0x900C4, None, 0,
-                                  None, 0, c.byref(returned), None), "sparse_failed")
+    k, handle = kernel(), msvcrt.get_osfhandle(image.fileno())
+    guard(k.DeviceIoControl(handle, 0x900C4, None, 0, None, 0, c.byref(returned), None),
+          "sparse_failed")
+    # Set only the logical end. Avoid CRT resizing paths that can write zero blocks.
+    image.seek(size)
+    guard(k.SetEndOfFile(handle), "sparse_size_failed")
+    image.seek(0)
 
 
 def win_error(code):
