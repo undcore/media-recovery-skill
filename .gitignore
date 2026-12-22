@@ -1,0 +1,17 @@
+# Keep unreviewed files private by default, even in example directories.
+*
+!*/
+!/.gitignore
+!/README.md
+!/VALIDATION.md
+!/.agents/skills/media-recovery/SKILL.md
+!/.agents/skills/media-recovery/agents/openai.yaml
+!/.agents/skills/media-recovery/scripts/triage.py
+!/.agents/skills/media-recovery/references/analysis.md
+!/.agents/skills/media-recovery/references/decisions.md
+!/examples/early.map
+!/examples/late.map
+!/examples/targets.json
+!/examples/events.txt
+!/tests/test_triage.py
+!/.github/workflows/test.yml
