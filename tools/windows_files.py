@@ -1,0 +1,108 @@
+"""Hosted Windows only. Format newly created fixed VHDs, never a supplied device."""
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import random
+import subprocess
+import tempfile
+
+from windows_lab import mounted, storage, expect
+
+MB = 1 << 20
+SIZE = 128*MB
+FORMAT = r"""
+$path = $env:LAB_CONTAINER
+Mount-DiskImage -ImagePath $path -Access ReadWrite -NoDriveLetter | Out-Null
+Update-HostStorageCache
+$image = Get-DiskImage -ImagePath $path
+$d = Get-Disk -Number $image.Number
+if (!$image.Attached -or $image.ImagePath -ne $path -or
+    $d.CimInstanceProperties['BusType'].Value -ne 15 -or $d.Size -ne 134217728 -or
+    $d.PartitionStyle -ne 'RAW' -or $d.IsBoot -or $d.IsSystem) { throw 'Unexpected VHD' }
+$initialized = Initialize-Disk -InputObject $d -PartitionStyle MBR -PassThru
+$p = New-Partition -DiskNumber $initialized.Number -UseMaximumSize -AssignDriveLetter
+if ($p.DiskNumber -ne (Get-DiskImage -ImagePath $path).Number) { throw 'Wrong partition' }
+$p | Format-Volume -FileSystem $env:LAB_FS -Confirm:$false -Force | Out-Null
+if ((Get-Partition -DriveLetter $p.DriveLetter).DiskNumber -ne $d.Number) { throw 'Wrong volume' }
+Write-Output $p.DriveLetter
+"""
+
+
+@contextmanager
+def formatted(path, fs):
+    expect(not path.exists() and fs in ("NTFS", "FAT32", "exFAT"), "invalid fixture")
+    script = path.with_suffix(".txt")
+    script.write_text(f'create vdisk file="{path}" maximum=128 type=fixed\n', encoding="ascii")
+    subprocess.run(["diskpart.exe", "/s", str(script)], check=True, timeout=60,
+                   stdout=subprocess.DEVNULL)
+    expect(path.stat().st_size == SIZE+512, "fixed VHD expected")
+    try:
+        result = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference='Stop';" + FORMAT], text=True, timeout=90,
+            env=dict(os.environ, LAB_CONTAINER=str(path), LAB_FS=fs))
+        letter = result.strip().splitlines()[-1]
+        expect(len(letter) == 1 and letter in "DEFGHIJKLMNOPQRSTUVWXYZ", "unexpected drive")
+        yield Path(letter + ":/")
+    finally:
+        storage(path, """
+        if ((Get-DiskImage -ImagePath $env:TEST_VHD).Attached) {
+            Dismount-DiskImage -ImagePath $env:TEST_VHD | Out-Null
+        }
+        if ((Get-DiskImage -ImagePath $env:TEST_VHD).Attached) { throw 'cleanup' }
+        """)
+
+
+def populate(root):
+    rnd = random.Random(824)
+    truth = {
+        "alpha/shared.bin": rnd.randbytes(258111),
+        "beta/shared.bin": rnd.randbytes(310077),
+        "alpha/한글 파일.txt": "복구용 합성 문서".encode()*5,
+        "alpha/temporary.bin": rnd.randbytes(44001),
+        "alpha/damaged.bin": rnd.randbytes(51771),
+        "alpha/empty.txt": b"",
+        "alpha/slow.bin": rnd.randbytes(66013),
+    }
+    for folder in ("alpha", "beta"):
+        (root / folder).mkdir()
+    for name, data in truth.items():
+        (root / name).write_bytes(data)
+    pieces = []
+    for i in range(8):
+        piece = rnd.randbytes(128*1024)
+        pieces.append(piece)
+        with (root / "alpha/split.bin").open("ab") as out:
+            out.write(piece)
+            out.flush()
+            os.fsync(out.fileno())
+        (root / f"padding{i}.bin").write_bytes(rnd.randbytes(2*MB))
+    truth["alpha/split.bin"] = b"".join(pieces)
+    deleted = root / "alpha/deleted.bin"
+    deleted.write_bytes(rnd.randbytes(23579))
+    deleted.unlink()
+    return truth, pieces
+
+
+def run(folder, fs):
+    vhd = folder / "sample.vhd"
+    with formatted(vhd, fs) as root:
+        truth, pieces = populate(root)
+    raw = vhd.read_bytes()[:SIZE]
+    where = [raw.index(piece) for piece in pieces]
+    breaks = sum(b != a+len(pieces[0]) for a, b in zip(where, where[1:]))
+    print(fs, "Windows format OK, discontinuities:", breaks, "payloads:", len(truth))
+
+
+if __name__ == "__main__":
+    expect(os.environ.get("GITHUB_ACTIONS") == "true" and
+           os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
+           os.environ.get("RUNNER_OS") == "Windows", "hosted Windows only")
+    for fs in ("NTFS", "FAT32", "exFAT"):
+        with tempfile.TemporaryDirectory() as tmp:
+            run(Path(tmp).resolve(), fs)
+        expect(not Path(tmp).exists(), "cleanup failed")
+        print(fs, "detached, temporary files removed")

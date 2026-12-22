@@ -1,0 +1,4 @@
+Pillow>=11
+pypdf>=6
+olefile>=0.47
+av>=14

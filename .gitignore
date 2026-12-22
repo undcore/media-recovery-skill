@@ -13,6 +13,12 @@
 !/.agents/skills/media-recovery/scripts/win_disk.py
 !/.agents/skills/media-recovery/scripts/windows.py
 !/tools/windows_lab.py
+!/tools/windows_files.py
+!/tools/file-checks.txt
+!/tests/test_files.py
+!/.agents/skills/media-recovery/scripts/files.py
+!/.agents/skills/media-recovery/scripts/volumes.py
+!/.agents/skills/media-recovery/scripts/formats.py
 !/tests/test_windows.py
 !/tests/test_device.py
 !/tools/vm/build.sh
