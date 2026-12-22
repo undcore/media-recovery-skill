@@ -3,6 +3,7 @@
 !*/
 !/.gitignore
 !/README.md
+!/ROADMAP.md
 !/VALIDATION.md
 !/.agents/skills/media-recovery/SKILL.md
 !/.agents/skills/media-recovery/agents/openai.yaml
