@@ -38,7 +38,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --no-cache-dir --only-binary=:all: -r tools/file-checks.txt
+      - run: "python -m pip install --no-cache-dir --only-binary=:all: -r tools/file-checks.txt"
       - name: Verify selective recovery on Windows-formatted synthetic volumes
         run: python -B -u tools/windows_files.py
   windows-devices:
