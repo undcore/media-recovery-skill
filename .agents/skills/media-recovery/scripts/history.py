@@ -122,6 +122,8 @@ def classify(image, raw, item, copies, expected, row, unit, retry_fill):
         return "saved_verified", [], None
     gaps = list(files.physical_gaps(image, item))
     if not gaps:
+        if copies and not same_size and not expected:
+            row["copy_checks"] = ["size_mismatch"]*len(copies)
         if expected or same_size or any(isinstance(a,Packed) for a,n in item.runs):
             actual = logical_hash(image, item)
             if expected and actual != expected:
@@ -131,6 +133,15 @@ def classify(image, raw, item, copies, expected, row, unit, retry_fill):
                 row["copy_checks"] = ["matches_image" if match else "covered_mismatch"
                                       for match in matches] + ["size_mismatch"]*(len(copies)-len(matches))
             if any(matches):
+                # Two identical copies can share the same damaged payload.
+                match = same_size[matches.index(True)]
+                with match.open("rb") as f:
+                    stamp = identity(f,source=True)
+                    result = copy_checks.embedded(f,item.size)
+                    guard(stamp == identity(f,source=True), "input_changed")
+                row["image_check"] = result
+                if result in copy_checks.STRONG:
+                    return "image_conflict", [], None
                 return "saved_matches_image", [], None
         return "image_verified" if expected else "map_covered", [], image
     if expected:
