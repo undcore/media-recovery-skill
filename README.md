@@ -4,13 +4,26 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P4.1 links files and sectors in both directions.** Locate a file's fragments on an offline image or click a range to see the affected paths. The map also shows the proposed reads from your last selection review. Device readers remain experimental. All device tests use synthetic media.
+**P4.2 runs selected recovery from a read-only Windows virtual disk.** Review missing ranges, watch each pass, pause, reopen the project and extract eligible files. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P4.2 · Run a reviewed selection
+
+Open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk. Browsing and extracting available files work offline. For additional reads, the GUI requires 64-bit Windows, an already attached **read-only VHD or VHDX** corresponding to the offline image, permission to read it, and a separate writable NTFS destination. Only fixed VHDs were tested. The GUI cannot attach images or select a physical disk.
+
+1. Open the [raw image and map](#p40--open-a-recovery-project). Check files in the explorer or choose **이 파일 선택** on the map. Run **선택 대조** and review the proposed and held ranges. If no new read is proposed, you can still use **파일 추출** for eligible files.
+2. Choose **선택 복구** in the explorer or the map. Verify that the virtual disk belongs to the same source and point in time. Matching geometry cannot establish this on the first pass. Choose a new private patch folder outside the inputs. Confirm the pair and start. The default favors small groups. **뒤쪽부터 읽기** starts at high addresses instead.
+3. The bar measures bytes processed in this pass, including failed requests that were set aside. The strip compresses only selected ranges in address order. Green means written, orange deferred and red failed. Check the saved byte count separately. Rate and ETA use this pass and may vary sharply on errors.
+4. **일시정지** requests a checkpoint after the current request returns. The default 60-second copy budget also applies between requests. Setup, validation and final synchronization can take longer. Wait for confirmation. Save a new project snapshot after pausing if you want to reopen the selection later.
+5. To continue, verify the patch pair again when reopening the project, review the selection, reselect the source and confirm **재개**. The program checks the source identity, patch file, saved checksums and current plan. A separate **정밀 읽기** pass can subdivide first-pass errors. It never retries held ranges or reconnects automatically.
+6. **파일 추출** writes numbered files and a private `report.json` to a new directory. Check conflicts and hashes there. Saved copies that already match are not duplicated. Keep the patch, base image and map together for future review.
+
+See the [feature comparison](FEATURES.md), [Windows GUI and timing test](tools/windows_live.py), [results](VALIDATION.md) and [Korean instructions](.agents/skills/media-recovery/references/analysis.md#p42).
 
 ## P4.1 · Find files affected by read failures
 
@@ -46,7 +59,7 @@ python -X utf8 -B .agents/skills/media-recovery/scripts/explorer.py
 
 The project stores **absolute local paths and filenames**. Keep `project.json`, `wanted.json`, `report.json` and any `resume.json` private. `share.json` contains only four flags. The name toggle hides the displayed list and folder labels. It does not anonymize the saved project or the input form. Exporting a plan never authorizes access to a device.
 
-The explorer works on explicitly selected regular files and folders. Use stable local copies on healthy storage. It does not enumerate physical disks, attach volumes, extract payloads, or start acquisition. Use the existing [P2 file workflow](#p2--recover-selected-files-from-an-image) with the saved selection to extract available files.
+Opening a project only loads the input form. Use stable local copies on healthy storage. Extraction and virtual disk acquisition require separate actions. The [P2 file workflow](#p2--recover-selected-files-from-an-image) can also use the saved selection.
 
 See the [Windows GUI trial](tools/windows_explorer.py), [measured results](VALIDATION.md), and [Korean operator guide](.agents/skills/media-recovery/references/analysis.md#p40).
 
