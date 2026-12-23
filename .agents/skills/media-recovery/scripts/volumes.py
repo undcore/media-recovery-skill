@@ -16,6 +16,7 @@ class Entry:
     inline: bytes | None = None
     deleted: bool = False
     metadata_only: bool = False
+    record_number: int | None = None
 
 
 def u(buf, pos, n=4):
@@ -205,12 +206,12 @@ class Volume:
                         dirs[index] = (seq, names[0])
                 elif data is not None or not flags & 1:
                     for ref in names:
-                        files.append((ref, data or (None, [], None), not flags & 1))
+                        files.append((ref, data or (None, [], None), not flags & 1, index))
             except (Stop, UnicodeError):
                 self.skipped += 1
         guard(5 in dirs, "missing_root")
         result = []
-        for (parent, version, name), data, deleted in files:
+        for (parent, version, name), data, deleted, index in files:
             try:
                 parts = [component(name)]
                 while True:
@@ -220,7 +221,7 @@ class Volume:
                         break
                     parent, version, label = dirs[parent][1]
                     parts.append(component(label))
-                result.append(Entry("/".join(reversed(parts)), *data, deleted, data[0] is None))
+                result.append(Entry("/".join(reversed(parts)), *data, deleted, data[0] is None, index))
             except Stop:
                 self.skipped += 1
         return result

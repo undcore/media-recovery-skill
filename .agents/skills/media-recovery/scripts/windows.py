@@ -42,7 +42,10 @@ class Spans:
 
 
 def ranges(path, size, unit):
-    groups = read_json(path)
+    return range_groups(read_json(path), size, unit)
+
+
+def range_groups(groups, size, unit):
     guard(isinstance(groups, list) and groups, "empty_selection")
     spans, priorities = [], []
     for group in groups:
@@ -234,6 +237,7 @@ def main():
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--whole", action="store_true")
     scope.add_argument("--ranges", type=Path)
+    scope.add_argument("--history", type=Path)
     parser.add_argument("--avoid", type=Path)
     parser.add_argument("--base", type=Path)
     parser.add_argument("--legacy-map", type=Path)
@@ -263,8 +267,13 @@ def main():
             print(json.dumps(dict(capacity=disk.size, logical_sector=disk.unit,
                                   confirm=disk.token, free=shutil.disk_usage(disk.job.parent).free)))
             return 0
-        guard(args.ranges or args.whole, "selection_required")
-        wanted = ranges(args.ranges, disk.size, disk.unit) if args.ranges else Spans([(0, disk.size)])
+        guard(args.ranges or args.whole or args.history, "selection_required")
+        if args.history:
+            from history import reviewed_ranges
+            guard(not (args.base or args.legacy_map or args.accept_legacy), "fresh_patch_required")
+            wanted = reviewed_ranges(args.history, disk, args.resume, args.refine)
+        else:
+            wanted = ranges(args.ranges, disk.size, disk.unit) if args.ranges else Spans([(0, disk.size)])
         avoid = ranges(args.avoid, disk.size, disk.unit) if args.avoid else None
         signal.signal(signal.SIGINT, pause)
         result = execute(disk, args.confirm, args.safe_to_read, wanted=wanted, avoid=avoid,

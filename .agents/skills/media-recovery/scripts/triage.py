@@ -168,17 +168,13 @@ EVENTS = {
 }
 
 
-def extract_log(path):
-    events = dict.fromkeys((*EVENTS, "progress", "session_ends", "other"), 0)
-    snapshot, last = None, None
-    stale = False
+def extraction_events(path):
     for raw in lines(path):
         if not raw:
             continue
         line = re.sub(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\]\s*", "", raw)
         last = next((k for k, v in EVENTS.items() if line.startswith(v)), "other")
-        if last == "starts" and snapshot is not None:
-            stale = True
+        values = None
         match = PROGRESS.match(line)
         if match:
             last = "progress" if line.startswith("[추출 진행]") else "session_ends"
@@ -186,10 +182,21 @@ def extract_log(path):
                         for v in match.groups()))
             values = [int(v.replace(",", "")) for v in match.groups()]
             require(max(values) < 2**63)
-            snapshot = dict(zip(("regular", "trash", "deleted"), values))
-            stale = False
         elif line.startswith(("[추출 진행]", "[+] 추출 세션 완료!")):
             raise ValueError()
+        yield last, values
+
+
+def extract_log(path):
+    events = dict.fromkeys((*EVENTS, "progress", "session_ends", "other"), 0)
+    snapshot, last = None, None
+    stale = False
+    for last, values in extraction_events(path):
+        if last == "starts" and snapshot is not None:
+            stale = True
+        if values is not None:
+            snapshot = dict(zip(("regular", "trash", "deleted"), values))
+            stale = False
         events[last] += 1
     require(sum(events.values()) > events["other"])
     return {"events": events, "last_snapshot": snapshot, "last_line_kind": last,

@@ -15,6 +15,10 @@
 !/tools/windows_lab.py
 !/tools/windows_files.py
 !/tools/compare_windows.py
+!/tools/windows_history.py
+!/tests/test_history.py
+!/.agents/skills/media-recovery/scripts/history.py
+!/.agents/skills/media-recovery/scripts/records.py
 !/tests/test_adaptive.py
 !/.agents/skills/media-recovery/scripts/adaptive.py
 !/.agents/skills/media-recovery/scripts/ntfs_streams.py
