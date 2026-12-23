@@ -4,13 +4,29 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P4.0 adds an offline project explorer for Windows.** Browse a saved image, select folders or files, check previous copies and preview the remaining read requests. The explorer uses the same catalog and planning code as the command line. Device readers remain experimental. All device tests use synthetic media.
+**P4.1 links files and sectors in both directions.** Locate a file's fragments on an offline image or click a range to see the affected paths. The map also shows the proposed reads from your last selection review. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P4.1 · Find files affected by read failures
+
+Start [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk available. Open the image and map as described below. No new device scan is needed.
+
+| Action | What to look for |
+|---|---|
+| Double-click a file or use **디스크 지도** | Dark outlines mark the file's physical runs. The right pane lists image-relative sector numbers, physical lengths and logical offsets. Double-click a run to inspect it. |
+| Click a tile or enter a decimal LBA | The left pane lists paths overlapping the selected range. The byte counts apply only to that range. Select **실패 포함** for recorded failures or **미확보 포함** for all missing data. |
+| Use **다음 실패** or zoom | Red marks at least one recorded failure. Orange marks unfinished work, gray unknown coverage, blue new patch data and green existing coverage. Check the exact byte counts below the grid when a tile contains mixed states. |
+| Use **탐색기에서 보기** | Return to the focused path in the explorer. Check it and use **선택 대조** to calculate the plan. Reopen the map to see the proposed ranges in purple. |
+
+LBA zero refers to the beginning of the image. End sectors on screen are inclusive. Unlinked areas may contain metadata or data the parser could not locate. The map covers active unnamed file streams the reader can resolve. A compressed fragment identifies a compression unit, and a sparse hole has no payload location. The map is built in memory and is never appended to a share report. A recorded failure alone does not establish permanent physical damage.
+
+See the [Windows validation](VALIDATION.md), [independent sector comparison](tools/windows_sector_map.py) and [Korean map guide](.agents/skills/media-recovery/references/analysis.md#p41).
+
 
 ## P4.0 · Open a recovery project
 
@@ -30,7 +46,7 @@ python -X utf8 -B .agents/skills/media-recovery/scripts/explorer.py
 
 The project stores **absolute local paths and filenames**. Keep `project.json`, `wanted.json`, `report.json` and any `resume.json` private. `share.json` contains only four flags. The name toggle hides the displayed list and folder labels. It does not anonymize the saved project or the input form. Exporting a plan never authorizes access to a device.
 
-The explorer works on explicitly selected regular files and folders. Use stable local copies on healthy storage. It does not enumerate physical disks, attach volumes, extract payloads, or start acquisition. Use the existing [P2 file workflow](#p2--recover-selected-files-from-an-image) with the saved selection to extract available files. A sector map linked to file extents and live acquisition controls are outside P4.0.
+The explorer works on explicitly selected regular files and folders. Use stable local copies on healthy storage. It does not enumerate physical disks, attach volumes, extract payloads, or start acquisition. Use the existing [P2 file workflow](#p2--recover-selected-files-from-an-image) with the saved selection to extract available files.
 
 See the [Windows GUI trial](tools/windows_explorer.py), [measured results](VALIDATION.md), and [Korean operator guide](.agents/skills/media-recovery/references/analysis.md#p40).
 
