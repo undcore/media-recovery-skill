@@ -245,6 +245,7 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
     guard((table is not None) != complete and unit in (512, 4096), "coverage_required")
     guard((patch is not None) == paired and (not patch or table), "review_patch_pair")
     guard(catalog != (targets is not None), "select_files")
+    guard(out is not None or catalog, "catalog_only")
     if hashes is not None:
         guard(not catalog and isinstance(hashes, dict) and hashes and
               all(isinstance(h, str) and re.fullmatch("[A-Fa-f0-9]{64}", h)
@@ -261,7 +262,8 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
         names = list(by_name) if catalog else targets
         matched = recycle(image, entries)
         rows, missing = [], []
-        new_output(out)
+        if out is not None:
+            new_output(out)
         for i, name in enumerate(names):
             if counts[name] != 1:
                 rows.append(dict(name=name, status="ambiguous" if counts[name] else "not_found"))
@@ -295,6 +297,8 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
                        extension_mismatches=sum(r.get("format", {}).get("extension_matches") is False
                                                 for r in rows),
                        targets_with_gaps=len(missing), patch_used=bool(patch))
+        if out is None:
+            return dict(summary=summary, files=rows)
         if missing:
             write_json(out / "missing.json", missing)
         write_json(out / "index.json", dict(summary=summary, files=rows))

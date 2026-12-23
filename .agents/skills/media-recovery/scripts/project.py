@@ -1,0 +1,150 @@
+"""Offline project snapshots. Loading a manifest never follows its input paths."""
+from dataclasses import dataclass
+from pathlib import Path
+import os
+
+from device import guard, MIB
+import files
+import history
+from rescue import encode
+from triage import check, read_json
+
+FIELDS = ("image", "table", "copies", "prior", "patch", "exclude", "hashes",
+          "extraction_log", "copy_log")
+DIRS = {"copies","prior","patch"}
+READY = {"image_verified","unrecorded_verified","map_covered"}
+SAVED = {"saved_verified","saved_matches_image"}
+CONFLICT = {"image_conflict","hash_conflict","export_conflict"}
+READ = {"pending","refine"}
+
+
+def local(value):
+    guard(isinstance(value,str) and value and all(c.isprintable() for c in value), "bad_path")
+    p = Path(value)
+    guard(p.is_absolute() and ".." not in p.parts and not value.startswith(("//","\\\\")),
+          "bad_path")
+    if os.name == "nt":
+        guard(len(p.drive)==2 and p.drive[1]==":" and p.drive[0].isalpha()
+              and ":" not in value[2:], "bad_path")
+    return p
+
+
+def config(values, unit, offset):
+    guard(isinstance(values,dict) and {"image","table"} <= values.keys() <= set(FIELDS),
+          "invalid_project")
+    guard(type(unit) is int and unit in (512,4096) and
+          (offset is None or (type(offset) is int and offset>=0 and not offset%unit)),
+          "bad_geometry")
+    return {k:local(v) for k,v in values.items()}
+
+
+def load(path):
+    doc = read_json(local(str(path)))
+    guard(isinstance(doc,dict) and doc.get("version")=="media-project-1","invalid_project")
+    config(doc["inputs"],doc["unit"],doc["offset"])
+    names = doc["selection"]
+    guard(isinstance(names,list) and all(isinstance(n,str) and n for n in names)
+          and len(names)==len(set(names)),"invalid_project")
+    return doc
+
+
+def stamp(paths):
+    watch = [(p,k in DIRS) for k,p in paths.items()]
+    if "patch" in paths:
+        watch.extend((paths["patch"]/f,False) for f in ("progress.map","recovered.img"))
+    if "prior" in paths:
+        watch.append((paths["prior"]/"index.json",False))
+    result = []
+    for p,isdir in watch:
+        s = check(p,directory=isdir)
+        result.append((s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns))
+    return tuple(result)
+
+
+def visible(rows, selected, folder="", query="", mode="all"):
+    prefix = folder+"/" if folder else ""
+    query = query.casefold().strip()
+    result = []
+    for name,row in rows.items():
+        if not name.startswith(prefix) or query not in name.casefold():
+            continue
+        status = row["status"]
+        if (mode=="all" or (mode=="selected" and name in selected)
+                or (mode=="missing" and row.get("missing_bytes",0))
+                or (mode=="ready" and status in READY|{"covered"})
+                or (mode=="saved" and status in SAVED)
+                or (mode=="read" and status in READ)
+                or (mode=="held" and (status=="held" or row.get("bytes",{}).get("hold")))
+                or (mode=="review" and (status in CONFLICT|{"unverified_copy","ambiguous",
+                    "not_found","unreadable_stream"} or
+                    set(row.get("copy_checks",[])) & (history.copy_checks.STRONG|{"fill_suspect"})))):
+            result.append(name)
+    return result
+
+
+@dataclass
+class Preview:
+    names: tuple
+    report: dict
+    share: dict
+    plan: dict | None
+
+
+class Project:
+    def __init__(self, values, unit=512, offset=None, paired=False):
+        paths = config(values,unit,offset)
+        guard(("patch" in paths)==paired, "check_pair")
+        self.paths, self.unit, self.offset = paths, unit, offset
+        self.original = stamp(paths)
+        index = files.recover(paths["image"],None,table=paths["table"],unit=unit,
+                              offset=offset,catalog=True,patch=paths.get("patch"),paired=paired)
+        self.rows = {row["name"]:row for row in index["files"]}
+        self.summary = index["summary"]
+        self.fresh()
+
+    def fresh(self):
+        guard(self.original==stamp(self.paths),"changed_project")
+
+    def preview(self, selected):
+        self.fresh()
+        guard(selected and all(n in self.rows and self.rows[n]["status"]!="ambiguous"
+                               for n in selected),"invalid_selection")
+        names = tuple(sorted(selected))
+        opts = {k:p for k,p in self.paths.items() if k not in ("image","table","hashes")}
+        hashes = read_json(self.paths["hashes"]) if "hashes" in self.paths else None
+        report,share,plan = history.analyze(
+            self.paths["image"],self.paths["table"],None,list(names),unit=self.unit,
+            offset=self.offset,paired="patch" in opts,hashes=hashes,**opts)
+        self.fresh()
+        return Preview(names,report,share,plan)
+
+    def save(self, out, selected, preview):
+        """Recompute and compare the selected work before creating an immutable snapshot."""
+        out = local(str(out))
+        guard(not any(out==p or p in out.parents for p in self.paths.values()),"inside_input")
+        check(out.parent,directory=True)
+        guard(not out.exists(),"existing_output")
+        names = sorted(selected)
+        guard(len(encode(names)) <= 8*MIB,"selection_limit")
+        if preview is not None:
+            guard(tuple(names)==preview.names and preview==self.preview(names),"stale_review")
+        else:
+            guard(not names,"review_required")
+        self.fresh()
+        doc = dict(version="media-project-1",inputs={k:str(p) for k,p in self.paths.items()},
+                   unit=self.unit,offset=self.offset,selection=names)
+        data = encode(doc)
+        guard(len(data)<=8*MIB,"selection_limit")
+        files.new_output(out)
+        with (out/"wanted.json").open("xb") as f:
+            f.write(encode(names))
+        if preview:
+            files.write_json(out/"report.json",preview.report)
+            files.write_json(out/"share.json",preview.share)
+            if preview.plan:
+                with (out/"resume.json").open("xb") as f:
+                    f.write(encode(preview.plan))
+        # Only a completed snapshot has a project manifest.
+        with (out/"project.json").open("xb") as f:
+            f.write(data)
+        return len(names)

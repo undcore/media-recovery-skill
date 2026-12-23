@@ -4,6 +4,11 @@
 !/.gitignore
 !/README.md
 !/review.cmd
+!/explorer.cmd
+!/.agents/skills/media-recovery/scripts/project.py
+!/.agents/skills/media-recovery/scripts/explorer.py
+!/tests/test_project.py
+!/tools/windows_explorer.py
 !/ROADMAP.md
 !/VALIDATION.md
 !/.agents/skills/media-recovery/SKILL.md

@@ -28,6 +28,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gddrescue mtools
       - name: Check FAT16 payloads and compare GNU ddrescue coverage
         run: python3 -B tools/recovery_lab.py --gnu
+  windows-explorer:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise the offline explorer with detached Windows volumes
+        run: python -X utf8 -B -u tools/windows_explorer.py
   windows-copy-checks:
     runs-on: windows-2022
     timeout-minutes: 18

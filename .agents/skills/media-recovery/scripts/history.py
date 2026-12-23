@@ -197,6 +197,7 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
             paired=False, export=False, retry_fill=False):
     guard(isinstance(targets,list) and targets and all(isinstance(t,str) and t for t in targets)
           and len(targets) == len(set(targets)), "invalid_targets")
+    guard(out is not None or not export, "preview_only")
     guard(unit in (512,4096) and (patch is not None) == paired, "check_pair")
     hashes = {} if hashes is None else hashes
     guard(isinstance(hashes,dict) and all(isinstance(h,str) and re.fullmatch("[a-fA-F0-9]{64}",h)
@@ -253,7 +254,8 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
         plan = dict(version=1,size=image.size,unit=unit,patch=stamps[-1] if patch else None,
                     sweep=[],refine=[])
         rows, held = [], []
-        files.new_output(out)
+        if out is not None:
+            files.new_output(out)
         for i,name in enumerate(targets):
             row = dict(name=name)
             rows.append(row)
@@ -302,17 +304,22 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
                        sweep_bytes=count(plan["sweep"]),
                        refine_bytes=count(plan["refine"]), held_bytes=count([held]))
         report.update(summary=summary, files=rows, fallbacks=volume.fallbacks, held=held)
-        files.write_json(out/"report.json",report)
+        if out is not None:
+            files.write_json(out/"report.json",report)
         share = dict(needs_review=bool(warnings or set(totals)-{
                          "saved_verified","saved_matches_image","image_verified","map_covered",
                          "unrecorded_verified","pending","refine"}),
                      proposed_reads=bool(plan["sweep"] or plan["refine"]), deferred=bool(held),
                      trusted_matches=any(k in totals for k in
                                          ("saved_verified","image_verified","unrecorded_verified")))
-        files.write_json(out/"share.json",share)
+        body = None
         if share["proposed_reads"]:
             body = dict(plan=plan,checksum=digest(encode(plan)))
             guard(len(encode(body)) <= 8*MIB, "plan_limit")
+        if out is None:
+            return report, share, body
+        files.write_json(out/"share.json",share)
+        if body:
             with (out/"resume.json").open("xb") as f:
                 f.write(encode(body))
         return summary
