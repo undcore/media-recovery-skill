@@ -14,6 +14,10 @@
 !/.agents/skills/media-recovery/scripts/windows.py
 !/tools/windows_lab.py
 !/tools/windows_files.py
+!/tools/compare_windows.py
+!/tests/test_adaptive.py
+!/.agents/skills/media-recovery/scripts/adaptive.py
+!/.agents/skills/media-recovery/scripts/ntfs_streams.py
 !/tools/file-checks.txt
 !/tests/test_files.py
 !/.agents/skills/media-recovery/scripts/files.py
