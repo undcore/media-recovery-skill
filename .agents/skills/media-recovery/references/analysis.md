@@ -1,5 +1,39 @@
 # 사본 분석 도구
 
+## P3
+
+작업이 끝난 로컬 사본을 읽는다. 한 매체에서 나온 같은 버전의 자료인지 먼저 확인한다. 이미지나 진행표가 없으면 아래의 독립 로그·진행표 분석부터 하고, 재개 위치를 추정하지 않는다. 원본 파일명과 기록은 공개 저장소 밖에 둔다.
+
+```sh
+python -B scripts/history.py prior.img review1 --map old.json --select wanted.json --prior previous --copies saved --hashes sha256.json --copy-log copy.jsonl --extraction-log extract.log --exclude skip.json --export
+```
+
+필수 입력은 원시 이미지, 새 출력 경로, 진행표와 선택 목록이다. P2 목록에 표시된 경로를 그대로 쓴다. 예를 들어 `["a/notes.txt","b/notes.txt"]`처럼 같은 이름도 폴더별로 구분한다. 삭제 후보와 경로가 여러 번 나타나는 항목은 자동 복제하지 않는다. 필요하면 실제 논리 섹터 크기 `--unit 4096`과 볼륨 시작 바이트 `--offset`을 지정한다. 기본 섹터 크기는 512바이트다.
+
+| 입력 | 형식과 판정 기준 |
+|---|---|
+| `--map` | P0·P1·Windows 진행표, 전체 범위 GNU 지도 또는 아래 JSON 형식. 크기와 구간 정렬을 확인한다. |
+| `--prior`, `--copies` | 각각 P2의 `index.json`과 번호별 파일이 있는 폴더, 원래 경로를 보존한 폴더다. 추출 집계와 비교하는 현재 파일 수는 후자만 센다. 비교 범위가 다르면 건수 차이가 날 수 있다. |
+| `--hashes` | 선택 경로를 키로, 신뢰할 수 있는 원본의 SHA-256 64자리 값을 문자열로 둔 JSON 객체다. 일부 경로에만 제공할 수 있다. 의심되는 복사본에서 지금 계산한 해시는 독립된 근거가 되지 않는다. |
+| `--extraction-log` | UTF-8 한국어 추출 시작·진행·완료, 클러스터 오류와 재연결 기록을 인식한다. 새 세션에 집계가 없으면 이전 값으로 채우지 않는다. 미인식 줄 수를 확인한다. |
+| `--copy-log` | 한 줄에 하나의 JSON 객체를 둔다. P1·Windows 복제 요약 또는 아래 이벤트 형식을 사용한다. |
+| `--exclude` | 예시 `{"unit":"bytes","bad_intervals":[[512,1024]],"bad_rnums":[123]}`. 바이트 범위는 끝을 제외하고 해당 섹터 전체를 보류한다. 파일 번호는 같은 NTFS의 MFT 레코드 번호에만 적용한다. |
+
+기존 JSON 진행표는 확장자가 `.json`이어야 한다. `disk_size`와 `intervals`의 연속 구간 `[시작, 끝 제외, 상태]`를 바이트로 기록한다. `stats`의 `rescued_bytes`, `skipped_bytes`, `untested_bytes`, `bad_bytes`가 각각 `+`, `*`, `?`, `-`의 길이 합과 맞아야 한다. 선택 항목 `error_events` 또는 `errors`는 바이트 단위 `offset`, `length`를 가진 객체 배열이다. 과거 오류는 원래 진행표와 대조해 전체 확보, 부분 확보, 미확보로 나눈다. 같은 곳의 반복 오류를 누락량에 합산하지 않는다.
+
+복제 로그에서 `event`가 `start`이면 `disk_size`, `checkpoint`·`pause`·`finish`이면 누적 `rescued_bytes`, `read_error`이면 바이트 단위 `offset`, `length`가 필요하다. `disconnect`와 `reconnect`도 기록한다. 마지막 집계와 진행표의 차이, 수정 시각은 점검 단서다. 어느 쪽이 온전한지 단정하지 않는다.
+
+### 대조와 재개
+
+1. 비공개 `report.json`에서 세션과 경고를 검토한다. `saved_verified`, `image_verified`, `unrecorded_verified`는 각각 기존 사본, 진행표상 확보된 이미지, 진행표에 빠진 구간을 포함한 이미지가 원본 해시와 일치한 경우다. `hash_conflict`는 입력의 출처와 버전을 다시 확인한다.
+2. `map_covered`는 진행표상 확보, `saved_matches_image`는 사본과 이미지의 일치를 뜻한다. `unverified_copy`는 일부만 비교 가능해서 자동 읽기를 보류한 상태다. `--export`는 새로 추출할 수 있는 파일을 번호별로 저장한다. 진행표만으로 추출한 파일은 별도 검증한다.
+3. `pending`은 첫 읽기, `refine`은 추가 검토 후 정밀 읽기, `held`는 기존 실패나 제외 지시에 따른 보류다. 제안 구간이 있어야 `resume.json`이 생긴다. 계획이 없어도 보류·미확인·누락 항목이 있을 수 있다. 종료 코드 0은 추가 경고나 조치 없음, 1은 검토 또는 남은 작업, 2는 입력 오류나 중단이다.
+4. 별도 허가와 Windows 점검 후 가상 디스크 시험에서는 `windows.py copy`의 `--vhd`와 `--history review1/resume.json --adaptive`를 사용한다. 최초에는 새 패치 작업 폴더를 쓴다. 용량만으로 과거 이미지와 장치가 같은지 알 수 없다. 계획 체크섬은 실수로 인한 변경을 찾는 용도다.
+5. 중단 후 같은 입력으로 새 출력 폴더를 지정하고 `--patch patch-job --confirm-pair`를 추가해 다시 분석한다. 최신 계획과 `--resume`으로 계속한다. 첫 읽기가 끝난 뒤에만 새 계획으로 `--resume --refine`을 검토한다. 종료 후에도 패치를 포함해 재분석하고 기존 사본을 보존한다.
+
+이미지, 원래 경로, 로그, 해시, 상세 보고서와 재개 계획은 비공개로 관리한다. 공유가 필요하면 참·거짓 네 항목만 담는 `share.json`도 직접 검토한다. 자동 전송 기능은 없다.
+
+
 ## P2.5
 
 파일 추출 명령은 P2와 같다. NTFS 부트 섹터가 누락되거나 인식한 구조가 잘못된 경우 볼륨 끝의 백업 후보를 검사한다. 파티션 크기와 일치하는 후보가 하나여야 한다. 첫 MFT 레코드를 해석할 수 없으면 부트 섹터가 가리키는 MFTMirr의 첫 레코드에서 주 MFT의 위치와 길이를 다시 확인한다. 요약의 `fallbacks`에 `ntfs_backup_boot` 또는 `ntfs_mft_mirror`가 남는다. 원본이나 사본을 수리하지 않는다. 백업도 손상되면 중단한다. 파티션 정보가 없고 이미지가 한 볼륨 전체라는 근거가 있으면 `--offset 0`을 명시할 수 있다.

@@ -4,13 +4,39 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P2.5 adds NTFS recovery from backup metadata and an optional Windows read scheduler.** Choose paths from offline NTFS, FAT16, FAT32 or exFAT images, extract available bytes and plan additional reads. Device readers remain experimental. All device tests use synthetic media.
+**P3 reconciles earlier recovery attempts.** Compare old maps, session logs, saved files and image contents. Review the remaining ranges before resuming a Windows job. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P3 · Continue an interrupted recovery
+
+Start with stable **offline copies** from one source and one point in time. Keep private inputs and outputs outside this repository. The [history tool](.agents/skills/media-recovery/scripts/history.py) does not open devices, attach volumes, or transmit records. Use a new output directory for each analysis.
+
+```sh
+python -B .agents/skills/media-recovery/scripts/history.py prior.img audit --map progress.map --select wanted.json --copies saved --extraction-log extraction.log --export
+```
+
+Only the image, output directory, map and selection are required. Use a JSON list of exact volume-relative paths, such as `["alpha/notes.txt", "beta/notes.txt"]`. If the paths are unknown, start with the P2 catalog. A previous output folder with numbered files and an index belongs under `--prior`. A folder that mirrors the original directory tree belongs under `--copies`. You can supply both.
+
+| Evidence | Decision |
+|---|---|
+| Trusted file hashes supplied through `--hashes` | Verify each selected file independently. A full match can recover bytes from a newer image that an older map still marks unknown. |
+| A copy matches known bytes but other bytes are missing | Flag it as `unverified_copy` for review. No automatic reads for that file. Without an independent hash, damage inside an unknown region can be invisible. |
+| Current payload disagrees with a trusted hash despite full coverage | Report `hash_conflict`. Keep both inputs unchanged. |
+| Old counters, missing snapshots, interrupted sessions | Keep per-session snapshots, report discrepancies and never sum cumulative progress. Counts do not authorize reads or establish file integrity. |
+| Prior bad ranges or skipped NTFS records | Hold these ranges out of the new plan. Already covered patch bytes remain available. |
+
+The private `report.json` contains names, byte counts, session details and proposed actions. `--export` writes numbered copies of available files that still need extraction. `share.json` contains only four yes/no indicators. Review it before sharing. Keep `resume.json`, the private report and all payloads local.
+
+### Review and resume
+
+For an approved synthetic experiment, use the Windows reader's regular inspection and confirmation steps. Supply `--history audit/resume.json` in place of `--ranges`. The first pass creates a fresh patch. Keep that patch together with its checkpoint. Before any subsequent pass, repeat the analysis with the same inputs and add `--patch patch-job --confirm-pair`, writing to a new directory. Use the new plan with `--resume`. Review the risk before adding `--refine` for deferred reads. The reader rejects a stale checkpoint, wrong geometry or altered plan. Matching capacity cannot prove source identity. Checksums detect accidental modification and do not authenticate the operator or input files.
+
+When no further reads are proposed, no new plan is written. Held files, missing metadata and unverified copies may still need attention. See [record formats and limits](.agents/skills/media-recovery/references/analysis.md#p3), [Windows test code](tools/windows_history.py) and [measured accuracy](VALIDATION.md).
 
 ## P2.5 · Recover under a time limit
 
