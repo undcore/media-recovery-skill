@@ -44,15 +44,20 @@ class Spans:
 def ranges(path, size, unit):
     groups = read_json(path)
     guard(isinstance(groups, list) and groups, "empty_selection")
-    spans = []
+    spans, priorities = [], []
     for group in groups:
+        first = len(spans)
         guard(isinstance(group, list) and group, "invalid_group")
         for pair in group:
             guard(isinstance(pair, list) and len(pair) == 2, "invalid_span")
             a, n = pair
             guard(type(a) is int and type(n) is int and 0 <= a < a+n <= size, "invalid_span")
             spans.append((a//unit*unit, ((a+n+unit-1)//unit)*unit))
-    return Spans(spans)
+        current = Spans(spans[first:])
+        priorities.append((current.prefix[-1], list(zip(current.edges[::2], current.edges[1::2]))))
+    result = Spans(spans)
+    result.groups = priorities
+    return result
 
 
 def legacy(data, size, unit):
@@ -120,10 +125,11 @@ def publish(path, image, data):
 
 
 def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, refine=False,
-            base=None, legacy_map=None, accept=False, stopped=lambda: False):
+            base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False):
     guard(safe and token == disk.token, "review_required")
     guard(0 < seconds <= 86400, "invalid_budget")
     guard(not refine or resume, "resume_required")
+    guard(not adaptive or hasattr(wanted, "groups"), "adaptive_requires_ranges")
     guard((base is None) == (legacy_map is None) and (base is not None) == accept,
           "legacy_review_required")
     old, binding = Spans([]), None
@@ -135,10 +141,10 @@ def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, 
         if stream:
             binding = [identity(stream, source=True), digest(encode(data))]
         return acquire(disk, wanted, avoid or Spans([]), seconds, resume, refine, old,
-                       stream, binding, stopped)
+                       stream, binding, stopped, adaptive)
 
 
-def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped):
+def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive):
     out, path = disk.job / "recovered.img", disk.job / "progress.map"
     version = "windows-v1-legacy" if binding else "windows-v1"
     free = lambda: shutil.disk_usage(disk.job.parent).free
@@ -197,8 +203,15 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
 
             reader = Reader()
             deadline = time.monotonic() + seconds
-            result = device.copy(reader, image, parts, save, free,
-                                 lambda: stopped() or time.monotonic() >= deadline, refine=refine)
+            def expired():
+                return stopped() or time.monotonic() >= deadline
+
+            if adaptive:
+                from adaptive import copy
+                result = copy(reader, image, parts, save, free, expired,
+                              refine=refine, groups=wanted.groups)
+            else:
+                result = device.copy(reader, image, parts, save, free, expired, refine=refine)
             gained = result["finished_bytes"] - sum(n for _, n, s, _ in rows if s == "+")
             result.update(requested_bytes=wanted.prefix[-1], selected_bytes=selected.prefix[-1],
                           avoided_bytes=wanted.prefix[-1]-selected.prefix[-1],
@@ -229,6 +242,7 @@ def main():
     parser.add_argument("--safe-to-read", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--refine", action="store_true")
+    parser.add_argument("--adaptive", action="store_true")
     parser.add_argument("--seconds", type=int, default=60)
     args = parser.parse_args()
     stop = False
@@ -256,7 +270,7 @@ def main():
         result = execute(disk, args.confirm, args.safe_to_read, wanted=wanted, avoid=avoid,
                          seconds=args.seconds, resume=args.resume, refine=args.refine,
                          base=args.base, legacy_map=args.legacy_map, accept=args.accept_legacy,
-                         stopped=lambda: stop)
+                         stopped=lambda: stop, adaptive=args.adaptive)
         print(json.dumps(result))
         return {"finished": 0, "partial": 1, "provisional": 1}.get(result["status"], 3)
     except Stop as exc:
