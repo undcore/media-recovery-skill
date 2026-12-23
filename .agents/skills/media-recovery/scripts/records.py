@@ -91,7 +91,11 @@ def copying(path, size, good):
         event = item.get("event")
         if event is None:
             status = item["status"]
-            guard(isinstance(status,str) and item["total_bytes"] == size, "wrong_copy_source")
+            guard(status in ("finished","partial","paused","provisional","error_limit","space",
+                             "slow_read","short_read","timeout","disconnected","source_unavailable",
+                             "seek_failed","device_changed","device_control_failed","short_metadata",
+                             "offline_or_readonly_lost","alignment") and
+                  type(item["total_bytes"]) is int and item["total_bytes"] == size, "wrong_copy_source")
             event = "finish" if status == "finished" else "pause"
             item["rescued_bytes"] = item["finished_bytes"]
         guard(event in ("start","checkpoint","read_error","disconnect","reconnect","pause","finish"),

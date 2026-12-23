@@ -52,6 +52,28 @@ def logical_hash(view, entry):
     return h.hexdigest()
 
 
+def agrees_on_covered(image, entry, path):
+    """A mismatch rules out a prior copy. Agreement cannot prove the missing bytes."""
+    with path.open("rb") as f:
+        before = identity(f, source=True)
+        offset = 0
+        matched = True
+        for pos,n,ok in files.segments(image, entry):
+            if ok:
+                f.seek(offset)
+                for rel in range(0,n,MIB):
+                    start = pos+rel if isinstance(pos,int) else pos
+                    block = files.materialize(image,start,min(MIB,n-rel))
+                    if f.read(len(block)) != block:
+                        matched = False
+                        break
+            if not matched:
+                break
+            offset += n
+        guard(before == identity(f, source=True), "input_changed")
+        return matched
+
+
 def previous(copies, prior, names):
     """Look only at explicitly selected relative paths and numbered P2 outputs."""
     paths = {}
@@ -105,7 +127,7 @@ def classify(image, raw, item, copies, expected):
         except Stop as exc:
             if str(exc) in ("short_image", "missing_metadata"):
                 raise
-    elif same_size:
+    elif any(agrees_on_covered(image,item,p) for p in same_size):
         return "unverified_copy", [], None
     return "pending", gaps, None
 

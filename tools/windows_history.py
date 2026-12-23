@@ -76,7 +76,11 @@ def run(folder, fs):
         dest = saved/names[i]
         dest.parent.mkdir(exist_ok=True,parents=True)
         data = truth[names[i]]
-        dest.write_bytes(data if i < 20 else bytes(len(data)))
+        if i >= 65:
+            data = data[:4096]+bytes(4096)+data[8192:]
+        elif i >= 60:
+            data = bytes(len(data))
+        dest.write_bytes(data)
     image = bytearray(raw)
     intervals, cursor, events = [], 0, []
     for p,i in sorted((p,i) for i,p in enumerate(offsets) if not 30 <= i < 50):
@@ -102,9 +106,10 @@ def run(folder, fs):
     inputs = [table, extraction, copy, skip, base, *saved.glob("*/*.bin"), *prior.glob("*")]
     fingerprints = [sha(p.read_bytes()) for p in inputs]
     job = folder/"patch"
-    def review(tag, resume=False):
+    def review(tag, resume=False, trusted=True):
         out = folder/tag
-        summary = analyze(base, table, out, selected, hashes=hashes, copies=saved, prior=prior,
+        summary = analyze(base, table, out, selected, hashes=hashes if trusted else None,
+                          copies=saved, prior=prior,
                           extraction_log=extraction, copy_log=copy, exclude=skip,
                           patch=job if resume else None, paired=resume, export=True)
         report = json.loads((out/"report.json").read_text())
@@ -132,7 +137,7 @@ def run(folder, fs):
                 ["pending"]*30+["held"]*10)
     expect([r["status"] for r in result["files"]] == expected, "initial classification")
     requested = set(offsets[60:90])
-    allowed = {p for p in requested}
+    allowed = set(requested)
     groups = json.loads(plan.read_text())["plan"]["sweep"]
     expect(len(groups) == 30 and {tuple(g[0]) for g in groups} == {(p,4096) for p in requested},
            "plan precision or recall")
@@ -189,10 +194,35 @@ def run(folder, fs):
     expect(sum(n for p,n in success) == 120832, "new bytes")
     expect([row["status"] for row in final["files"]] ==
            expected[:60]+["image_verified"]*26+["held"]*14, "final classification")
+    print(fs,"trusted reference: resumed after 7, final exact 86/100, held 14, repeat reads 0")
+    # Independent run with the same fixture and no trusted source hashes.
+    # Only the test oracle can tell which of the indistinguishable copies are wrong.
+    job = folder/"no-hash-patch"
+    success, failed_once = [], set()
+    untrusted, audit = review("no-hash",trusted=False)
+    expect(audit["summary"]["statuses"] ==
+           dict(unverified_copy=35,map_covered=20,pending=35,held=10),"untrusted classification")
+    groups = json.loads(untrusted.read_text())["plan"]["sweep"]
+    allowed = {p for group in groups for p,n in group}
+    expect(len(requested & allowed)==25 and len(allowed-requested)==10 and
+           len(requested-allowed)==5,"untrusted precision and recall")
+    with mounted(vhd):
+        disk = WindowsDisk(job,vhd=vhd)
+        phase(disk,untrusted,False)
+        ticket, _ = review("no-hash-swept",True,False)
+        phase(disk,ticket,True,True)
+    ticket, audit = review("no-hash-final",True,False)
+    expect(not ticket.exists() and audit["summary"]["statuses"] ==
+           dict(unverified_copy=35,map_covered=51,held=14),"untrusted post check")
+    valid = sum((saved/r["name"]).is_file() and (saved/r["name"]).read_bytes() == truth[r["name"]]
+                for r in audit["files"] if r["status"] == "unverified_copy")
+    valid += sum((prior/f"{i:08d}.bin").read_bytes() == truth[names[20+i]] for i in range(10))
+    expect(valid == 30 and sum("output" in r for r in audit["files"]) == 51,"oracle count")
+    print(fs,"no trusted hashes: TP 25 FP 10 FN 5; exact exports 51, existing exact 30,",
+          "unverified 35, held 14, oracle total 81/100")
     expect(sha(vhd.read_bytes()) == original and
            [sha(p.read_bytes()) for p in inputs] == fingerprints,"input changed")
-    print(fs,"interrupted after 7, resumed 23, final exact 86/100, held 14, repeat reads 0,",
-          "stale plan rejected, source and prior copies unchanged")
+    print(fs,"stale plan rejected, source and prior copies unchanged")
 
 
 if __name__ == "__main__":
