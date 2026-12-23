@@ -4,13 +4,36 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P3.5 checks recovered copies when original hashes are missing.** It compares known bytes, checks PNG and ZIP integrity, and flags uniform gaps for review. Device readers remain experimental. All device tests use synthetic media.
+**P4.0 adds an offline project explorer for Windows.** Browse a saved image, select folders or files, check previous copies and preview the remaining read requests. The explorer uses the same catalog and planning code as the command line. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P4.0 · Open a recovery project
+
+Use Python 3.10+ with Tk. On Windows, extract the whole repository and open [explorer.cmd](explorer.cmd). The Korean interface also starts from the repository root with the following command.
+
+```sh
+python -X utf8 -B .agents/skills/media-recovery/scripts/explorer.py
+```
+
+| Step | Control | What happens |
+|---|---|---|
+| Open offline inputs | 파일 목록 열기 | Choose the raw image and corresponding map. Add optional saved copies, a numbered P2 output folder, an exclusion list, hashes, session logs or a Windows patch. Confirm the patch belongs to this source. |
+| Find files | 검색 · 검색 결과 선택 | Browse a folder and its descendants. Filter by path, gaps or status. Check individual rows or use Space. Selecting the results adds all matching pages to the current selection. |
+| Reconcile | 선택 대조 · 대조 상세 | Compare selected copies and inspect warnings. Logical missing bytes, sector-aligned proposed reads and held ranges are separate figures. Overlapping requests count once. |
+| Save privately | 프로젝트 저장 | Enter a new folder name on healthy storage outside the repository and input folders. The app rechecks a reviewed selection before saving. An empty selection saves settings only. |
+| Return later | 프로젝트 열기 | Choose the saved `project.json`, review its paths, and reopen the catalog. Recheck selected paths to refresh the results. A comparable selection on the same base can show a change in proposed bytes after adding a patch. |
+
+The project stores **absolute local paths and filenames**. Keep `project.json`, `wanted.json`, `report.json` and any `resume.json` private. `share.json` contains only four flags. The name toggle hides the displayed list and folder labels. It does not anonymize the saved project or the input form. Exporting a plan never authorizes access to a device.
+
+The explorer works on explicitly selected regular files and folders. Use stable local copies on healthy storage. It does not enumerate physical disks, attach volumes, extract payloads, or start acquisition. Use the existing [P2 file workflow](#p2--recover-selected-files-from-an-image) with the saved selection to extract available files. A sector map linked to file extents and live acquisition controls are outside P4.0.
+
+See the [Windows GUI trial](tools/windows_explorer.py), [measured results](VALIDATION.md), and [Korean operator guide](.agents/skills/media-recovery/references/analysis.md#p40).
+
 
 ## P3.5 · Review previous copies without source hashes
 
