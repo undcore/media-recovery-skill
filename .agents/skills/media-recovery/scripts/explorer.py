@@ -4,7 +4,7 @@ from pathlib import Path
 from queue import Queue, Empty
 from threading import Thread
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from device import Stop
 from project import Project, DIRS, READY, SAVED, load, visible
@@ -35,6 +35,14 @@ ERRORS = {"check_pair":"같은 원본에서 만든 추가 복제본인지 확인
           "missing_metadata":"목록에 필요한 메타데이터가 누락됐습니다.",
           "invalid_project":"올바른 프로젝트 파일을 선택하세요.",
           "invalid_selection":"대조할 파일을 선택하세요."}
+WARNINGS = {"image_newer_than_map":"이미지가 진행표보다 나중에 수정됨",
+            "incomplete_inventory":"복구 폴더 일부를 조회하지 못함",
+            "extraction_interrupted":"추출 기록이 완료 전에 중단됨",
+            "missing_snapshot":"최근 세션 집계 없음", "inventory_differs":"추출 로그와 파일 수 불일치",
+            "extraction_regression":"추출 집계가 감소함", "unknown_log_lines":"알 수 없는 추출 로그 형식",
+            "copy_interrupted":"복제 기록이 완료 전에 중단됨",
+            "copy_snapshot_differs":"복제 로그와 진행표의 확보량 불일치",
+            "copy_regression":"복제량 집계가 감소함","metadata_skipped":"일부 메타데이터 누락"}
 PAGE = 250
 
 
@@ -189,7 +197,10 @@ class Explorer:
         self.reset()
         self.restore = sorted(self.selected) if keep else []
         if not keep:
+            self.baseline = None
             self.paths = {k:tk.StringVar() for k,_ in FIELDS}
+            for key in ("image","table","patch"):
+                self.paths[key].trace_add("write",lambda *_:self.paired.set(False))
             self.unit = tk.StringVar(value="512")
             self.offset = tk.StringVar()
         self.paired = tk.BooleanVar()
@@ -250,6 +261,7 @@ class Explorer:
             self.unit.set(str(doc["unit"]))
             self.paired.set(False)
             self.restore = doc["selection"]
+            self.baseline = doc
             self.say(f"선택 {len(self.restore):,}개를 불러왔습니다. 입력 경로를 확인한 뒤 목록을 여세요.")
         self.run("프로젝트 확인 중",lambda:load(path),fill)
 
@@ -351,6 +363,8 @@ class Explorer:
         self.save_button.pack(side="right")
         self.inspect_button = self.btn(actions,"선택 대조",self.inspect,True)
         self.inspect_button.pack(side="right",padx=8)
+        self.details_button = self.btn(actions,"대조 상세",self.details)
+        self.details_button.pack(side="right")
         self.outcome = label(actions,"",13,TEAL,True)
         self.outcome.pack(side="left",fill="x",expand=True)
         self.refresh()
@@ -531,6 +545,7 @@ class Explorer:
             widget.configure(text=value)
         self.inspect_button.state(["!disabled" if self.selected else "disabled"])
         self.save_button.state(["disabled" if self.selected and not p else "!disabled"])
+        self.details_button.state(["!disabled" if p else "disabled"])
         if p:
             counts = Counter(r["status"] for r in p.report["files"])
             self.outcome.configure(text=f"이미지 추출 가능 {sum(counts[k] for k in READY):,}개"
@@ -555,9 +570,23 @@ class Explorer:
         self.refresh()
         self.update_metrics()
         s = preview.report["summary"]
+        diff = self.current.change_since(self.baseline,preview)
+        delta = f"이전 대비 {diff:+,} B" if diff is not None else "대조 상세에서 근거를 확인하세요."
         self.say(f"첫 읽기 {s['sweep_bytes']:,} B   ·   정밀 읽기 {s['refine_bytes']:,} B"
-                 f"   ·   보류 {s['held_bytes']:,} B   ·   경고 {len(s['warnings'])}건   ·   장치 읽기는 실행되지 않습니다.",
+                 f"   ·   보류 {s['held_bytes']:,} B   ·   경고 {len(s['warnings'])}건   ·   {delta}",
                  bool(s["warnings"]))
+
+    def details(self):
+        s = self.preview.report["summary"]
+        lines = [f"{STATUS.get(k,k)}    {n:,}개" for k,n in s["statuses"].items()]
+        if s["copy_checks"]:
+            lines += ["","기존 사본 검사"]
+            lines.extend(f"{LABELS.get(k,k)}    {n:,}건" for k,n in s["copy_checks"].items())
+        if s["warnings"]:
+            lines += ["","확인이 필요한 기록"]
+            lines.extend("• "+WARNINGS.get(k,"기록 확인 필요") for k in s["warnings"])
+        lines += ["","제안량은 중복 구간을 뺀 값입니다. 보류 구간은 읽지 않습니다."]
+        messagebox.showinfo("대조 상세", "\n".join(lines),parent=self.root)
 
     def choose_save(self):
         target = filedialog.asksaveasfilename(parent=self.root,title="새 프로젝트 폴더 이름 지정",

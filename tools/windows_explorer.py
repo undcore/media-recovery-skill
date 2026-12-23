@@ -162,6 +162,10 @@ def exercise(root, folder, fs, names, paths, job):
     after = app.preview.report["summary"]
     expect(after["sweep_bytes"]==38*4096 and after["statuses"]["map_covered"]==32
            and after["held_bytes"]==40960,"patch not applied")
+    expect(app.current.change_since(app.baseline,app.preview)==-49152,"wrong project delta")
+    with patch("explorer.messagebox.showinfo") as detail:
+        app.details_button.invoke()
+        expect("복제 로그" in detail.call_args.args[1],"missing warning")
     expect(not failures,"Tk event failure")
     print(fs,"320 names, 100 selected, 50 reads, 10 held, GUI = CLI, patch 204800 -> 155648 bytes")
 

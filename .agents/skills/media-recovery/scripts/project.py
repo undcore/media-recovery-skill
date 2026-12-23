@@ -6,7 +6,7 @@ import os
 from device import guard, MIB
 import files
 import history
-from rescue import encode
+from rescue import digest, encode
 from triage import check, read_json
 
 FIELDS = ("image", "table", "copies", "prior", "patch", "exclude", "hashes",
@@ -45,6 +45,8 @@ def load(path):
     names = doc["selection"]
     guard(isinstance(names,list) and all(isinstance(n,str) and n for n in names)
           and len(names)==len(set(names)),"invalid_project")
+    old = doc.get("read_bytes")
+    guard(old is None or (type(old) is int and 0 <= old < 1<<64),"invalid_project")
     return doc
 
 
@@ -96,6 +98,7 @@ class Project:
         guard(("patch" in paths)==paired, "check_pair")
         self.paths, self.unit, self.offset = paths, unit, offset
         self.original = stamp(paths)
+        self.base_stamp = digest(encode(stamp({k:paths[k] for k in ("image","table")})))
         index = files.recover(paths["image"],None,table=paths["table"],unit=unit,
                               offset=offset,catalog=True,patch=paths.get("patch"),paired=paired)
         self.rows = {row["name"]:row for row in index["files"]}
@@ -118,6 +121,19 @@ class Project:
         self.fresh()
         return Preview(names,report,share,plan)
 
+    def change_since(self, doc, preview):
+        """Proposals for the same selection and base only. Never use this to authorize reads."""
+        if not doc or doc.get("read_bytes") is None:
+            return None
+        if (doc["selection"] != list(preview.names) or doc["unit"]!=self.unit
+                or doc["offset"]!=self.offset or doc.get("base_stamp")!=self.base_stamp):
+            return None
+        old = {k:Path(v) for k,v in doc["inputs"].items() if k!="patch"}
+        if old != {k:v for k,v in self.paths.items() if k!="patch"}:
+            return None
+        s = preview.report["summary"]
+        return s["sweep_bytes"]+s["refine_bytes"]-doc["read_bytes"]
+
     def save(self, out, selected, preview):
         """Recompute and compare the selected work before creating an immutable snapshot."""
         out = local(str(out))
@@ -133,6 +149,10 @@ class Project:
         self.fresh()
         doc = dict(version="media-project-1",inputs={k:str(p) for k,p in self.paths.items()},
                    unit=self.unit,offset=self.offset,selection=names)
+        if preview:
+            s = preview.report["summary"]
+            doc["read_bytes"] = s["sweep_bytes"]+s["refine_bytes"]
+            doc["base_stamp"] = self.base_stamp
         data = encode(doc)
         guard(len(data)<=8*MIB,"selection_limit")
         files.new_output(out)
