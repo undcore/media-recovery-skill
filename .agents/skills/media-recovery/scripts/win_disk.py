@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 
 from device import MIB, Stop, guard
 from rescue import digest, encode
@@ -113,6 +114,8 @@ def win_error(code):
 
 
 class WindowsDisk:
+    readfile_seconds = 0.0
+
     def __init__(self, job, number=None, vhd=None):
         guard(sys.platform == "win32" and c.sizeof(c.c_void_p) == 8, "windows_x64_required")
         guard((number is None) != (vhd is None), "select_one_source")
@@ -193,8 +196,12 @@ class WindowsDisk:
         guard(self.k.SetFilePointerEx(self.handle, pos, None, 0), "seek_failed")
         address = c.addressof(c.c_char.from_buffer(self.buffer))
         n = w.DWORD()
-        if not self.k.ReadFile(self.handle, address, length, c.byref(n), None):
+        start = time.perf_counter()
+        ok = self.k.ReadFile(self.handle, address, length, c.byref(n), None)
+        if not ok:
             code = c.get_last_error()
+        self.readfile_seconds += time.perf_counter()-start
+        if not ok:
             self.verify()
             raise win_error(code)
         guard(n.value == length, "short_read")

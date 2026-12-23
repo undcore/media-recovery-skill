@@ -128,7 +128,9 @@ def publish(path, image, data):
 
 
 def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, refine=False,
-            base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False):
+            base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False,
+            meter=None, expected_map=None):
+    guard(not meter or (adaptive and base is None and avoid is None), "meter_requires_selection")
     guard(safe and token == disk.token, "review_required")
     guard(0 < seconds <= 86400, "invalid_budget")
     guard(not refine or resume, "resume_required")
@@ -144,10 +146,10 @@ def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, 
         if stream:
             binding = [identity(stream, source=True), digest(encode(data))]
         return acquire(disk, wanted, avoid or Spans([]), seconds, resume, refine, old,
-                       stream, binding, stopped, adaptive)
+                       stream, binding, stopped, adaptive, meter, expected_map)
 
 
-def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive):
+def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive, meter=None, expected_map=None):
     out, path = disk.job / "recovered.img", disk.job / "progress.map"
     version = "windows-v1-legacy" if binding else "windows-v1"
     free = lambda: shutil.disk_usage(disk.job.parent).free
@@ -175,11 +177,18 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 if provisional and reason == "finished":
                     reason = "provisional"
                 note = f"{reason} provisional_bytes={provisional}"
-                publish(path, image, device.checkpoint(key, rows, note, version))
+                if meter and reason != "created":
+                    data = meter.call("map",device.checkpoint,key,rows,note,version)
+                    meter.call("sync",publish,path,image,data)
+                    meter.checkpoint()
+                else:
+                    publish(path, image, device.checkpoint(key, rows, note, version))
 
             if resume:
                 with path.open("rb") as f:
-                    rows = device.restore(f.read(RESERVE), image, key, disk, version)
+                    raw = f.read(RESERVE)
+                    guard(expected_map is None or digest(raw)==expected_map,"stale_patch")
+                    rows = device.restore(raw, image, key, disk, version)
             else:
                 rows = [(0, disk.size, "?", "-")]
                 save(rows, "created")
@@ -211,8 +220,16 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
 
             if adaptive:
                 from adaptive import copy
-                result = copy(reader, image, parts, save, free, expired,
-                              refine=refine, groups=wanted.groups)
+                if meter:
+                    target = "*" if refine else "?"
+                    guard(sum(n for _,n,s,_ in parts if s==target)==wanted.prefix[-1],
+                          "stale_patch")
+                    meter.start(disk,wanted)
+                available = (lambda:meter.call("space",free)) if meter else free
+                result = copy(reader, image, parts, save, available, expired,
+                              refine=refine, groups=wanted.groups, meter=meter)
+                if meter:
+                    result["timing"] = meter.finish()
             else:
                 result = device.copy(reader, image, parts, save, free, expired, refine=refine)
             gained = result["finished_bytes"] - sum(n for _, n, s, _ in rows if s == "+")

@@ -1,4 +1,4 @@
-"""P4.0 offline explorer. No device discovery, automatic project loading or telemetry."""
+"""Offline explorer with an explicit Windows VHD recovery dialog. No device discovery, automatic project loading or telemetry."""
 from collections import Counter
 from pathlib import Path
 from queue import Queue, Empty
@@ -102,7 +102,7 @@ class Explorer:
             icon.create_rectangle(1+i*8,30-h,6+i*8,30,fill="#5ae0be",outline="")
         label(head,"Media Recovery",20,WHITE,True).pack(side="left")
         label(head,"  /  오프라인 탐색기",14,"#acc5d5").pack(side="left")
-        label(head,"●  사본 전용    ·    장치 접근 없음",13,"#81ebcf",True).pack(side="right",padx=24)
+        label(head,"●  오프라인 분석    ·    선택 복구는 가상 디스크 전용",13,"#81ebcf",True).pack(side="right",padx=24)
         foot = frame(root,WHITE,height=38)
         foot.pack(side="bottom",fill="x")
         foot.pack_propagate(False)
@@ -367,6 +367,10 @@ class Explorer:
         self.save_button.pack(side="right")
         self.inspect_button = self.btn(actions,"선택 대조",self.inspect,True)
         self.inspect_button.pack(side="right",padx=8)
+        self.live_button = self.btn(actions,"선택 복구",self.open_live,True)
+        self.live_button.pack(side="right",padx=(8,0))
+        self.export_button = self.btn(actions,"파일 추출",self.choose_export)
+        self.export_button.pack(side="right",padx=(8,0))
         self.details_button = self.btn(actions,"대조 상세",self.details)
         self.details_button.pack(side="right")
         self.outcome = label(actions,"",13,TEAL,True)
@@ -584,6 +588,9 @@ class Explorer:
             widget.configure(text=value)
         self.inspect_button.state(["!disabled" if self.selected else "disabled"])
         self.save_button.state(["disabled" if self.selected and not p else "!disabled"])
+        self.live_button.state(["!disabled" if p and p.plan else "disabled"])
+        self.export_button.state(["!disabled" if p and any(
+            r["status"] in READY for r in p.report["files"]) else "disabled"])
         self.details_button.state(["!disabled" if p else "disabled"])
         if p:
             counts = Counter(r["status"] for r in p.report["files"])
@@ -626,6 +633,28 @@ class Explorer:
             lines.extend("• "+WARNINGS.get(k,"기록 확인 필요") for k in s["warnings"])
         lines += ["","제안량은 중복 구간을 뺀 값입니다. 보류 구간은 읽지 않습니다."]
         messagebox.showinfo("대조 상세", "\n".join(lines),parent=self.root)
+
+    def open_live(self):
+        if self.busy or not self.preview or not self.preview.plan:
+            return
+        from live_window import LiveWindow
+        self.live = LiveWindow(self)
+
+    def choose_export(self):
+        target = filedialog.asksaveasfilename(parent=self.root,title="추출할 새 폴더 이름 지정",
+                                              initialfile="RecoveredFiles",confirmoverwrite=False)
+        if target:
+            self.export(target)
+
+    def export(self,target):
+        project,preview = self.current,self.preview
+        def done(summary):
+            counts = summary["statuses"]
+            count = sum(counts.get(k,0) for k in READY)
+            self.say(f"번호별 추출 {count:,}개   ·   충돌 {counts.get('export_conflict',0):,}개"
+                     "   ·   결과 폴더에서 비공개 report.json을 확인하세요.")
+        self.run("선택한 파일 중 추출 가능한 사본을 새 폴더에 저장 중",
+                 lambda:project.export(target,preview),done)
 
     def choose_save(self):
         target = filedialog.asksaveasfilename(parent=self.root,title="새 프로젝트 폴더 이름 지정",

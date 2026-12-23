@@ -1,4 +1,4 @@
-"""Offline, session-only map window. No acquisition or image reads."""
+"""Offline map with explicit handoff to the separate recovery dialog."""
 from bisect import bisect_right
 import tkinter as tk
 from tkinter import ttk
@@ -119,8 +119,12 @@ class MapWindow:
         note = frame(body,BG)
         note.pack(fill="x",pady=(9,0))
         button(note,"탐색기에서 보기",self.reveal,True).pack(side="right")
-        label(note,"두 번 클릭하여 확대  ·  한 칸에는 여러 상태가 섞일 수 있습니다.  "
-                   "연결된 파일이 없어도 빈 공간이 아닐 수 있습니다.",12,MUTED).pack(side="left")
+        if app.preview and app.preview.plan:
+            self.live_button = button(note,f"대조한 {len(app.preview.names)}개 선택 복구",self.recover)
+            self.live_button.pack(side="right",padx=6)
+        button(note,"이 파일 선택",self.add).pack(side="right")
+        label(note,"두 번 클릭하여 확대  ·  연결된 파일이 없어도 빈 공간이 아닐 수 있습니다.",
+              12,MUTED).pack(side="left")
         self.view = (0,self.stop)
         self.selected = (0,min(self.stop,1))
         self.links = {}
@@ -306,6 +310,15 @@ class MapWindow:
         i = bisect_right(edges,self.selected[0]*self.unit)
         i = (i+i%2)%len(edges)
         self.frame(edges[i]//self.unit,edges[i+1]//self.unit,True)
+
+    def recover(self):
+        self.win.destroy()
+        self.app.open_live()
+
+    def add(self):
+        if self.focused and self.app.rows[self.focused]["status"]!="ambiguous":
+            self.app.change(self.app.selected|{self.focused})
+            self.reveal()
 
     def reveal(self):
         if self.focused:

@@ -111,17 +111,27 @@ class Project:
         guard(self.original==stamp(self.paths),"changed_project")
 
     def preview(self, selected):
+        return self.analyze(selected,None)
+
+    def export(self, out, preview):
+        out = local(str(out))
+        guard(not any(out==p or p in out.parents for p in self.paths.values()),"inside_input")
+        guard(not out.exists(),"existing_output")
+        guard(preview and preview==self.preview(preview.names),"stale_review")
+        return self.analyze(preview.names,out)
+
+    def analyze(self, selected, out):
         self.fresh()
         guard(selected and all(n in self.rows and self.rows[n]["status"]!="ambiguous"
                                for n in selected),"invalid_selection")
         names = tuple(sorted(selected))
         opts = {k:p for k,p in self.paths.items() if k not in ("image","table","hashes")}
         hashes = read_json(self.paths["hashes"]) if "hashes" in self.paths else None
-        report,share,plan = history.analyze(
-            self.paths["image"],self.paths["table"],None,list(names),unit=self.unit,
+        result = history.analyze(
+            self.paths["image"],self.paths["table"],out,list(names),unit=self.unit,export=out is not None,
             offset=self.offset,paired="patch" in opts,hashes=hashes,**opts)
         self.fresh()
-        return Preview(names,report,share,plan)
+        return Preview(names,*result) if out is None else result
 
     def change_since(self, doc, preview):
         """Proposals for the same selection and base only. Never use this to authorize reads."""

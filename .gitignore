@@ -12,6 +12,12 @@
 !/.agents/skills/media-recovery/scripts/sector_map.py
 !/.agents/skills/media-recovery/scripts/map_window.py
 !/tests/test_sector_map.py
+!/.agents/skills/media-recovery/scripts/meter.py
+!/.agents/skills/media-recovery/scripts/live.py
+!/.agents/skills/media-recovery/scripts/live_window.py
+!/tests/test_live.py
+!/tools/windows_live.py
+!/FEATURES.md
 !/tools/windows_sector_map.py
 !/ROADMAP.md
 !/VALIDATION.md

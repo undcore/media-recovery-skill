@@ -33,7 +33,7 @@ def schedule(parts, groups, target):
     return fixed, deque((p, n, g) for _,p,g,n in sorted(tasks))
 
 
-def copy(disk, image, parts, save, space, stopped, *, refine, groups):
+def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None):
     """Prefer short file groups, cool down slow groups and narrow prior failures."""
     state = "*" if refine else "?"
     done, queue = schedule(parts, groups, state)
@@ -70,7 +70,7 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups):
         start = time.monotonic()
         attempts += 1
         try:
-            data = disk.read(pos, n)
+            data = meter.read(disk.read,pos,n) if meter else disk.read(pos,n)
             guard(len(data) == n, "short_read")
         except Stop as exc:
             reason = str(exc)
@@ -81,6 +81,8 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups):
                 break
             streak += 1
             errors += 1
+            if meter:
+                meter.errors = errors
             if streak >= 16 or errors >= 128 or time.monotonic()-start >= 10:
                 reason = "error_limit"
                 break
@@ -96,6 +98,8 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups):
                     work.appendleft((pos+offset, min(piece,n-offset), group))
                 continue
             done.append((pos, n, "-" if refine else "*", "-"))
+            if meter:
+                meter.mark(pos,n,done[-1][2])
         else:
             streak = 0
             elapsed = time.monotonic()-start
@@ -107,9 +111,16 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups):
                     cap = max(floor, cap//2)
             elif elapsed < .025:
                 cap = min(65536 if refine else MIB, cap*2)
+            start_write = time.perf_counter()
             image.seek(pos)
             guard(image.write(data) == n, "short_write")
-            done.append((pos, n, "+", digest(data)))
+            if meter:
+                meter.cost["write"] += time.perf_counter()-start_write
+                checksum = meter.call("hash",digest,data)
+                meter.mark(pos,n,"+")
+            else:
+                checksum = digest(data)
+            done.append((pos, n, "+", checksum))
             recovered += n
         work.popleft()
         if size > n:

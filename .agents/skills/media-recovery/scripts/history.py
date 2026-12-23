@@ -179,7 +179,10 @@ def route(gaps, unit, blocked, refine):
 
 
 def reviewed_ranges(path, disk, resume, refine):
-    envelope = read_json(path)
+    return validated_ranges(read_json(path), disk, resume, refine)
+
+
+def validated_ranges(envelope, disk, resume, refine):
     body = envelope["plan"]
     guard(envelope["checksum"] == digest(encode(body)) and body["version"] == 1, "invalid_plan")
     guard((body["size"],body["unit"]) == (disk.size,disk.unit), "wrong_geometry")
