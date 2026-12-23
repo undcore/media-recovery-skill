@@ -300,6 +300,8 @@ class Explorer:
         privacy = ttk.Checkbutton(top,text="이름 숨김",variable=self.mask,command=self.redact)
         privacy.pack(side="right")
         self.controls.append(privacy)
+        self.map_button = self.btn(top,"디스크 지도",self.open_map,True)
+        self.map_button.pack(side="right",padx=12)
         self.metrics = []
         stats = frame(self.body,BG)
         stats.pack(fill="x",pady=(0,12))
@@ -348,6 +350,8 @@ class Explorer:
         self.scroll(right,self.table)
         self.table.bind("<ButtonRelease-1>",self.click)
         self.table.bind("<space>",self.toggle_focus)
+        self.table.bind("<Double-1>",self.file_map)
+        self.table.bind("<Return>",lambda _:self.open_map())
         self.table.bind("<<TreeviewSelect>>",self.detail)
         pages = frame(self.body,padx=9,pady=4)
         pages.pack(fill="x")
@@ -372,6 +376,40 @@ class Explorer:
         skipped = project.summary["metadata_skipped"]
         self.say(f"목록에서 제외된 메타데이터 {skipped:,}건   ·   복원하지 못한 이전 선택 {lost:,}개"
                  "   ·   진행표상 확보와 원본 일치는 별도입니다.",bool(skipped or lost))
+
+    def open_map(self):
+        if self.busy:
+            return
+        from map_window import MapWindow
+        ids = self.table.selection()
+        name = self.display.get(ids[0]) if ids else None
+        self.map_window = MapWindow(self,name)
+
+    def file_map(self,event):
+        iid = self.table.identify_row(event.y)
+        if iid and self.table.identify_column(event.x)!="#1":
+            self.table.selection_set(iid)
+            self.open_map()
+            return "break"
+
+    def reveal(self,name):
+        self.folder = ""
+        self.folders.selection_set("root")
+        self.query.set(name if not self.mask.get() else "")
+        if self.pending_search is not None:
+            self.root.after_cancel(self.pending_search)
+            self.pending_search = None
+        self.mode.set("전체 상태")
+        def highlight():
+            if name not in self.matches:
+                return
+            self.page = self.matches.index(name)//PAGE
+            self.draw()
+            iid = next(i for i,n in self.display.items() if n==name)
+            self.table.selection_set(iid)
+            self.table.focus(iid)
+            self.table.see(iid)
+        self.root.after_idle(highlight)
 
     def back(self):
         if self.pending_search is not None:

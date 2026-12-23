@@ -9,6 +9,10 @@
 !/.agents/skills/media-recovery/scripts/explorer.py
 !/tests/test_project.py
 !/tools/windows_explorer.py
+!/.agents/skills/media-recovery/scripts/sector_map.py
+!/.agents/skills/media-recovery/scripts/map_window.py
+!/tests/test_sector_map.py
+!/tools/windows_sector_map.py
 !/ROADMAP.md
 !/VALIDATION.md
 !/.agents/skills/media-recovery/SKILL.md

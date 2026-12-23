@@ -48,6 +48,7 @@ class Volume:
         guard(0 <= offset < offset+size <= image.size, "partition_bounds")
         self.image, self.offset, self.size = image, offset, size
         self.fallbacks = []
+        self.resident = {}
         try:
             self.boot = self.read(0, 512)
             guard(self.boot[510:] == b"\x55\xaa", "boot_signature")
@@ -155,6 +156,11 @@ class Volume:
                 guard(len(chunks) == 1 and not u(first,12,2), "resident_flags")
                 value = self.value(first)
                 data = (len(value), [], value)
+                if value and number and flags & 1 and not lists:
+                    # Attribute offsets refer to the fixed-up record. The two original
+                    # bytes at each sector trailer are stored in the update sequence array.
+                    start = u(raw,20,2)+sum(map(len,attrs[:attrs.index(first)]))+u(first,20,2)
+                    self.resident[number] = (start,len(value),u(raw,4,2))
             else:
                 try:
                     if number == 0:

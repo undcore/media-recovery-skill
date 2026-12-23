@@ -47,7 +47,7 @@ def event_class(event, size, good):
     return "now_covered" if count == n else "mixed" if count else "uncovered"
 
 
-def map_info(path, size, good):
+def map_info(path, size, good, deferred=None):
     """Call only after files.Image has verified map continuity, size and checkpoints."""
     states, errors, bad = Counter(), Counter(), []
     if path.suffix.lower() == ".json":
@@ -60,6 +60,8 @@ def map_info(path, size, good):
             errors[event_class(event, size, good)] += 1
         for a,b,s in data["intervals"]:
             states[s] += b-a
+            if deferred is not None and s in ("*", "/"):
+                deferred.append((a,b))
             if s == "-":
                 bad.append((a,b))
     else:
@@ -74,6 +76,8 @@ def map_info(path, size, good):
             start,length,s = parts
             a, n = number(start), number(length)
             states[s] += n
+            if deferred is not None and s in ("*", "/"):
+                deferred.append((a,a+n))
             if s == "-":
                 bad.append((a,a+n))
     guard(sum(states.values()) == size and states["+"] == good.prefix[-1], "map_changed")

@@ -100,7 +100,9 @@ class Project:
         self.original = stamp(paths)
         self.base_stamp = digest(encode(stamp({k:paths[k] for k in ("image","table")})))
         index = files.recover(paths["image"],None,table=paths["table"],unit=unit,
-                              offset=offset,catalog=True,patch=paths.get("patch"),paired=paired)
+                              offset=offset,catalog=True,patch=paths.get("patch"),paired=paired,
+                              map_index=True)
+        self.map = index["map"]
         self.rows = {row["name"]:row for row in index["files"]}
         self.summary = index["summary"]
         self.fresh()

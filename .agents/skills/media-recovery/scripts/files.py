@@ -241,7 +241,8 @@ def new_output(out):
 
 
 def recover(path, out, *, table=None, complete=False, targets=None, catalog=False, unit=512,
-            offset=None, patch=None, paired=False, deleted=False, verify=False, hashes=None):
+            offset=None, patch=None, paired=False, deleted=False, verify=False, hashes=None,
+            map_index=False):
     guard((table is not None) != complete and unit in (512, 4096), "coverage_required")
     guard((patch is not None) == paired and (not patch or table), "review_patch_pair")
     guard(catalog != (targets is not None), "select_files")
@@ -298,7 +299,11 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
                                                 for r in rows),
                        targets_with_gaps=len(missing), patch_used=bool(patch))
         if out is None:
-            return dict(summary=summary, files=rows)
+            result = dict(summary=summary, files=rows)
+            if map_index:
+                from sector_map import SectorMap
+                result["map"] = SectorMap(image,table,patch,volume,entries,counts,unit)
+            return result
         if missing:
             write_json(out / "missing.json", missing)
         write_json(out / "index.json", dict(summary=summary, files=rows))
