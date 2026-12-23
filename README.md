@@ -4,13 +4,35 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P3 reconciles earlier recovery attempts.** Compare old maps, session logs, saved files and image contents. Review the remaining ranges before resuming a Windows job. Device readers remain experimental. All device tests use synthetic media.
+**P3.5 checks recovered copies when original hashes are missing.** It compares known bytes, checks PNG and ZIP integrity, and flags uniform gaps for review. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P3.5 · Review previous copies without source hashes
+
+**Using an agent** — Ask the skill to compare your offline image, map and saved files. Request separate counts for conflicts, suspected padding and unresolved files. Review the proposed ranges before authorizing any device access.
+
+**Using Windows directly** — With Python 3.10+ available as `python`, double-click [review.cmd](review.cmd) in the extracted repository. The Korean console also runs with `python -B .agents/skills/media-recovery/scripts/review.py`. It never attaches a disk, reads a raw device or executes a recovery plan.
+
+| Menu | Action |
+|---|---|
+| 1 | Analyze a local image, map and saved copies. Supply a JSON selection or enter one volume-relative path per line. Choose a new private output directory. |
+| 2 | Review conflicts and unresolved files. Names stay hidden unless you opt in. |
+| 3 | Check the proposed first pass, refinement and held byte counts. |
+| 4 | Open another private report directory. |
+
+Use the command below for session logs, patch reconciliation and export. P3.5 applies automatically when a trusted digest is missing for a selected path.
+
+- **Default** — Compare size and covered bytes. Check PNG chunk CRCs and supported ZIP members in memory. Internal consistency cannot establish original identity. If the image and copy share the same detectable corruption, review `image_conflict` before trusting either.
+- **Optional** — A sector-aligned gap filled with zero or 0xFF between varied bytes can also be genuine padding. Review `fill_suspect` privately and narrow the selection to approved files. Add `--retry-fill` to the analysis with a new output directory to include such gaps in the proposed plan. Existing exclusions still apply. This option never starts a device read.
+- **Limits** — Internal checks cover files up to 32 MiB. ZIP checks support stored and deflated members with limits on entry count and expanded size. Encrypted or unsupported archives remain unresolved. No external decoder or archive extraction is needed.
+
+In the [paired Windows trial](VALIDATION.md), P3 recovered 145 of 220 selections per filesystem. P3.5 recovered 173 by default and 187 with optional fill retries. The optional setting also selected four intact copies. These are byte comparisons on a fixed synthetic workload. See the [comparison code](tools/compare_history.py) for the test conditions.
+
 
 ## P3 · Continue an interrupted recovery
 
@@ -25,7 +47,7 @@ Only the image, output directory, map and selection are required. Use a JSON lis
 | Evidence | Decision |
 |---|---|
 | Trusted file hashes supplied through `--hashes` | Verify each selected file independently. A full match can recover bytes from a newer image that an older map still marks unknown. |
-| A copy matches known bytes but other bytes are missing | Flag it as `unverified_copy` for review. No automatic reads for that file. Without an independent hash, damage inside an unknown region can be invisible. |
+| A copy matches known bytes but other bytes are missing | Keep it as `unverified_copy` unless internal checks expose a conflict or you opt into a reviewed fill retry. Some damage can remain invisible. |
 | Current payload disagrees with a trusted hash despite full coverage | Report `hash_conflict`. Keep both inputs unchanged. |
 | Old counters, missing snapshots, interrupted sessions | Keep per-session snapshots, report discrepancies and never sum cumulative progress. Counts do not authorize reads or establish file integrity. |
 | Prior bad ranges or skipped NTFS records | Hold these ranges out of the new plan. Already covered patch bytes remain available. |
