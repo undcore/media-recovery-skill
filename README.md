@@ -4,13 +4,27 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
-**P2 adds file selection from offline NTFS, FAT16, FAT32 and exFAT images.** Choose paths, extract available bytes and identify exactly which file ranges still need reads. Device readers remain experimental. All device tests use synthetic media.
+**P2.5 adds NTFS recovery from backup metadata and an optional Windows read scheduler.** Choose paths from offline NTFS, FAT16, FAT32 or exFAT images, extract available bytes and plan additional reads. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing
 
 - If an HDD makes new grinding or scraping sounds, stop using it. For irreplaceable data, consider professional recovery before further attempts. See [Seagate’s guidance on drive noises](https://www.seagate.com/support/kb/identifying-hard-drive-sounds-and-determining-what-they-mean/).
 - If a USB drive repeatedly disconnects or reports changing capacity, pause further reads. Preserve any existing image and its matching map. Do not format the drive or run a filesystem repair on the source.
 - If you already have a recovery map or a copy of the recovered files, work from those offline copies. The examples below require no access to the original device.
+
+## P2.5 · Recover under a time limit
+
+Start with the [offline file workflow](#p2--recover-selected-files-from-an-image). The reader can use an NTFS backup boot sector at the known volume end and the mirrored first MFT record to locate the main file table. The summary lists each fallback. Neither operation modifies the input. Damage to individual file records can still prevent discovery.
+
+The NTFS reader supports ordinary sparse streams, standard 16-cluster LZNT1 compression units and selected attribute lists attached to live files. Unallocated sparse ranges are logical zeros. Unreadable physical sectors remain unknown. A missing compressed sector can affect an entire unit. The read plan asks for missing physical bytes while the private index reports unavailable logical bytes. Malformed compression data raises an `invalid_compression` warning for that file. Encrypted streams, reparse points, named streams and an MFT that itself needs an attribute list remain outside scope.
+
+For an approved **synthetic Windows experiment**, add `--adaptive` to `windows.py copy` with `--ranges first/missing.json`. Keep it on subsequent resume and refinement commands to use the same strategy. Each group represents the missing pieces of one file.
+
+- Shorter groups go first. A slow or failed request moves the rest of its group behind other pending work. Request size adjusts to latency and errors. A separate, explicit `--resume --refine` pass narrows failed ranges.
+- Use this mode when the number of complete files matters most. Short files can displace a more valuable large file. Put critical files in their own selection. Extra seeks or additional requests can cost time on other media.
+- The default remains address order. Both modes honor exclusions, saved coverage and error limits. The time budget is checked between reads. It excludes setup and can overrun by an outstanding request.
+
+The [Windows comparison](tools/compare_windows.py) loads the released P2 code from a pinned checkout. It compares three paired trials per workload on the same read-only NTFS VHD. See [file counts, elapsed time and test limitations](VALIDATION.md).
 
 ## P2 · Recover selected files from an image
 
