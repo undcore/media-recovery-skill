@@ -85,7 +85,7 @@ class AdaptiveTests(unittest.TestCase):
         self.reads.append((a,n))
         return b"x"*n
 
-    def invoke(self, groups, refine=False, stop=lambda:False, free=lambda:1<<30, avoid=None):
+    def invoke(self, groups, refine=False, stop=lambda:False, free=lambda:1<<30, avoid=None, reverse=False):
         path = Path(self.root.name)/"ranges.json"
         path.write_text(json.dumps(groups))
         wanted = windows.ranges(path, self.size, self.d.unit)
@@ -97,7 +97,7 @@ class AdaptiveTests(unittest.TestCase):
             self.assertEqual(device.restore(data,self.out,"key",self.d), self.rows)
 
         return adaptive.copy(self.d, self.out, parts, save, free, stop, refine=refine,
-                             groups=wanted.groups)
+                             groups=wanted.groups,reverse=reverse)
 
     def test_short_groups_pause_resume_and_overlap(self):
         m = device.MIB
@@ -106,6 +106,26 @@ class AdaptiveTests(unittest.TestCase):
         self.assertEqual(self.reads, [(3*m,512)])
         self.assertEqual(self.invoke(groups)["finished_bytes"], 2*m+512)
         self.assertEqual(self.invoke(groups)["read_requests"], 0)
+
+    def test_reverse_large_range_and_refine(self):
+        m = device.MIB
+        groups = [[[0,3*m]]]
+        self.invoke(groups,reverse=True,stop=lambda:len(self.reads)==2)
+        self.assertEqual(self.reads,[(2*m,m),(m,m)])
+        self.invoke(groups,reverse=True)
+        self.assertEqual(self.reads[-1],(0,m))
+        self.rows = [(0,self.size,"*","-")]
+        self.reads.clear()
+        def fault(p,n):
+            self.reads.append((p,n))
+            if p<=2*m-512<p+n:
+                raise OSError(5,"read error")
+            return b"x"*n
+        self.d.read = fault
+        self.invoke(groups,reverse=True,refine=True)
+        self.assertEqual(self.reads[0],(3*m-65536,65536))
+        self.assertEqual([(p,n) for p,n,s,_ in self.rows if s=="-"],[(2*m-512,512)])
+        self.assertEqual(sum(n for _,n,s,_ in self.rows if s=="+"),3*m-512)
 
     def test_slow_group_moves_behind_peer(self):
         m = device.MIB

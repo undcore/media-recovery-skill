@@ -37,6 +37,7 @@ class LiveWindow:
         self.job = tk.StringVar(value=str(app.current.paths.get("patch","")))
         self.budget = tk.StringVar(value="60")
         self.approved = tk.BooleanVar()
+        self.reverse = tk.BooleanVar()
         self.result = None
         self.controls = []
         head = frame(w,NAV,padx=22,pady=14)
@@ -65,8 +66,10 @@ class LiveWindow:
         confirm = ttk.Checkbutton(inputs,variable=self.approved,
             text="같은 원본의 읽기 전용 가상 디스크와 별도 NTFS 저장 위치를 확인했습니다.")
         confirm.grid(row=3,columnspan=3,sticky="w",pady=(7,1))
-        self.controls.extend([limit,confirm])
-        for var in (self.source,self.job,self.budget):
+        reverse = ttk.Checkbutton(inputs,text="뒤쪽부터 읽기",variable=self.reverse)
+        reverse.grid(row=3,column=2,sticky="e")
+        self.controls.extend([limit,confirm,reverse])
+        for var in (self.source,self.job,self.budget,self.reverse):
             var.trace_add("write",lambda *_:self.approved.set(False))
         card = frame(body,padx=16,pady=12)
         card.pack(fill="x",pady=10)
@@ -119,6 +122,7 @@ class LiveWindow:
         preview = self.app.preview
         if not preview or not preview.plan:
             self.summary.configure(text="추가 읽기 제안 없음   ·   탐색기에서 결과와 보류 파일을 확인하세요.")
+            self.start_button.configure(text="작업 종료")
             self.start_button.state(["disabled"])
             return
         refine,total = phase(preview)
@@ -129,7 +133,7 @@ class LiveWindow:
         action = "정밀 읽기" if refine else "재개" if resume else "복구 시작"
         self.start_button.configure(text=action)
         self.start_button.state(["!disabled"])
-        self.summary.configure(text=f"선택 {len(preview.names):,}개    /    다음 작업   {action}   {size(total)}"
+        self.summary.configure(text=f"선택 {len(preview.names):,}개    /    {action}   {size(total)}"
                                f"    /    보류 {size(preview.report['summary']['held_bytes'])}")
 
     def start(self):
@@ -149,9 +153,10 @@ class LiveWindow:
         self.queue = Queue()
         self.frames = self.ui_seconds = 0
         args = (self.app.current,self.app.preview,self.source.get(),self.job.get(),
-                int(seconds),self.approved.get(),self.pause,self.meter)
+                int(seconds),self.approved.get(),self.pause,self.meter,self.reverse.get())
         for widget in self.controls+[self.start_button,self.close_button]:
             widget.state(["disabled"])
+        self.start_button.configure(text="복구 중")
         self.pause_button.state(["!disabled"])
         self.bar["value"] = 0
         self.strip.delete("all")
@@ -213,15 +218,15 @@ class LiveWindow:
         eta = f"약 {ceil((total-done)*elapsed/done):,}초" if done else "계산 중"
         self.bar["value"] = 100*done/total
         self.amount.configure(text=f"이번 단계 처리 {100*done/total:.1f}%    ·    확보 {size(s['good'])} / {size(total)}"
-                              f"    ·    미확보 처리 {size(s['failed'])}")
+                              f"    ·    실패·보류 {size(s['failed'])}")
         self.stats.configure(text=f"평균 확보 {size(int(rate))}/s    ·    경과 {elapsed:.1f}초    ·    남은 시간 {eta}"
                              f"    ·    요청 {s['requests']:,}회    ·    오류 {s['errors']:,}회")
         activity = f"읽는 중  LBA {s['lba']:,}   ({wait:.1f}초)" if s["waiting"] else "요청 대기 또는 완료"
         self.detail.configure(text=f"{activity}    ·    진행표에 저장된 신규 확보량 {size(s['saved'])}")
         c = s["cost"]
         self.times.configure(text=f"읽기 호출 {c.get('read',0)+wait:.3f}초    ·    쓰기 {c.get('write',0):.3f}초"
-                             f"    ·    동기화 및 기록 저장 {c.get('sync',0):.3f}초\n"
-                             f"해시 {c.get('hash',0):.3f}초    ·    진행표 생성 {c.get('map',0):.3f}초"
+                             f"    ·    이미지 동기화 {c.get('flush',0):.3f}초\n"
+                             f"해시 {c.get('hash',0):.3f}초    ·    진행표 생성·저장 {c.get('map',0)+c.get('sync',0):.3f}초"
                              f"    ·    여유 공간 확인 {c.get('space',0):.3f}초")
         self.strip.delete("all")
         dx = self.strip.winfo_width()/len(s["tiles"])

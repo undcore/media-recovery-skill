@@ -68,6 +68,7 @@ def exercise(root,folder,vhd,data,paths,names,targets,offsets):
     app.map_window.live_button.invoke()
     window = app.live
     window.source.set(str(vhd))
+    window.reverse.set(True)
     window.job.set(str(job))
     window.start_button.invoke()
     expect(not window.running and not job.exists(),"no approval")
@@ -98,6 +99,9 @@ def exercise(root,folder,vhd,data,paths,names,targets,offsets):
         expect(window.running,"not started")
         wait(app)
         expect(window.result and not window.approved.get(),"missing result or approval reused")
+        print("GUI phase",mode,"setup ms",round(window.result["setup"]*1000,2),
+              "copy ms",round(window.result["timing"]["wall"]*1000,2),
+              "recheck ms",round(window.result["refresh"]*1000,2))
         expect(window.last["saved"]==window.last["good"],"unsaved progress")
         expect(window.last["saved"]==window.result["new_source_bytes"],"wrong count")
         expect(not errors,"Tk callback")
@@ -117,6 +121,7 @@ def exercise(root,folder,vhd,data,paths,names,targets,offsets):
                     break
             time.sleep(.01)
         wait(app)
+        expect(next(iter(calls))==max(targets),"reverse order")
         expect(len(set(frames))>=3 and frames==sorted(frames),"live progress")
         expect(window.result and window.result["status"]=="paused","pause")
         expect(0<len(good)<len(targets) and window.last["saved"]==len(good)*B,"checkpoint")
@@ -125,7 +130,7 @@ def exercise(root,folder,vhd,data,paths,names,targets,offsets):
             root.update()
             time.sleep(.02)
         expect(calls==before,"pause still reading")
-        print("Tk live frames",window.frames,"distinct progress",len(set(frames)),
+        print("Reverse order confirmed. Tk live frames",window.frames,"distinct progress",len(set(frames)),
               "saved sectors",len(good),"UI update ms",round(window.ui_seconds*1000,2))
         window.close_button.invoke()
         snapshot = folder/"session"

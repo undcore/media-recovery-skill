@@ -114,8 +114,16 @@ def offline(base, legacy_map, unit, targets, skip):
                 image_newer_than_map=info.st_mtime_ns > check(legacy_map).st_mtime_ns)
 
 
-def publish(path, image, data):
-    os.fsync(image.fileno())
+def publish(path, image, data, meter=None):
+    if meter:
+        meter.call("flush",os.fsync,image.fileno())
+        meter.call("sync",publish_map,path,data)
+    else:
+        os.fsync(image.fileno())
+        publish_map(path,data)
+
+
+def publish_map(path, data):
     tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with tmp:
@@ -129,7 +137,8 @@ def publish(path, image, data):
 
 def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, refine=False,
             base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False,
-            meter=None, expected_map=None):
+            meter=None, expected_map=None, reverse=False):
+    guard(not reverse or adaptive,"reverse_requires_adaptive")
     guard(not meter or (adaptive and base is None and avoid is None), "meter_requires_selection")
     guard(safe and token == disk.token, "review_required")
     guard(0 < seconds <= 86400, "invalid_budget")
@@ -146,10 +155,11 @@ def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, 
         if stream:
             binding = [identity(stream, source=True), digest(encode(data))]
         return acquire(disk, wanted, avoid or Spans([]), seconds, resume, refine, old,
-                       stream, binding, stopped, adaptive, meter, expected_map)
+                       stream, binding, stopped, adaptive, meter, expected_map, reverse)
 
 
-def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive, meter=None, expected_map=None):
+def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive,
+            meter=None, expected_map=None, reverse=False):
     out, path = disk.job / "recovered.img", disk.job / "progress.map"
     version = "windows-v1-legacy" if binding else "windows-v1"
     free = lambda: shutil.disk_usage(disk.job.parent).free
@@ -179,7 +189,7 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 note = f"{reason} provisional_bytes={provisional}"
                 if meter and reason != "created":
                     data = meter.call("map",device.checkpoint,key,rows,note,version)
-                    meter.call("sync",publish,path,image,data)
+                    publish(path,image,data,meter)
                     meter.checkpoint()
                 else:
                     publish(path, image, device.checkpoint(key, rows, note, version))
@@ -227,7 +237,7 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                     meter.start(disk,wanted)
                 available = (lambda:meter.call("space",free)) if meter else free
                 result = copy(reader, image, parts, save, available, expired,
-                              refine=refine, groups=wanted.groups, meter=meter)
+                              refine=refine, groups=wanted.groups, meter=meter, reverse=reverse)
                 if meter:
                     result["timing"] = meter.finish()
             else:

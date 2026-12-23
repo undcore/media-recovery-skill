@@ -15,7 +15,7 @@ def phase(preview):
     return refine,preview.report["summary"]["refine_bytes" if refine else "sweep_bytes"]
 
 
-def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter: Meter):
+def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter: Meter, reverse=False):
     """No discovery, auto-reconnect, automatic refinement or whole-disk fallback."""
     guard(confirmed,"review_required")
     guard(type(seconds) is int and 1<=seconds<=86400,"invalid_budget")
@@ -42,7 +42,7 @@ def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter
     guard(not pause.is_set(),"cancelled")
     result = execute(disk,disk.token,confirmed,wanted=wanted,seconds=seconds,resume=resume,
                      refine=refine,adaptive=True,stopped=pause.is_set,meter=meter,
-                     expected_map=preview.plan["plan"]["patch"])
+                     expected_map=preview.plan["plan"]["patch"],reverse=reverse)
     result["setup"] = perf_counter()-started-result["timing"]["wall"]
     refresh = perf_counter()
     guard(original==stamp(stable),"changed_project")

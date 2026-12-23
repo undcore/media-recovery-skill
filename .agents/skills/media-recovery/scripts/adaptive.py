@@ -8,7 +8,7 @@ from device import BATCH, MIB, RESERVE, Stop, append, guard
 from rescue import digest
 
 
-def schedule(parts, groups, target):
+def schedule(parts, groups, target, reverse=False):
     """Assign each selected sector once, including overlaps after sector rounding."""
     spans = sorted((a, b, cost, i) for i,(cost, pairs) in enumerate(groups) for a,b in pairs)
     active, tasks, fixed = [], [], []
@@ -30,13 +30,17 @@ def schedule(parts, groups, target):
             right = min(end, b, spans[j][0] if j < len(spans) else end)
             tasks.append((cost, pos, group, right-pos))
             pos = right
-    return fixed, deque((p, n, g) for _,p,g,n in sorted(tasks))
+    if reverse:
+        tasks.sort(key=lambda item:-item[1])
+    else:
+        tasks.sort()
+    return fixed, deque((p, n, g) for _,p,g,n in tasks)
 
 
-def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None):
+def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None, reverse=False):
     """Prefer short file groups, cool down slow groups and narrow prior failures."""
     state = "*" if refine else "?"
-    done, queue = schedule(parts, groups, state)
+    done, queue = schedule(parts, groups, state, reverse)
     delayed, cool = deque(), set()
     cap = 65536 if refine else MIB
     floor = max(disk.unit, 16384)
@@ -64,6 +68,9 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None
             delayed.append(queue.popleft())
             continue
         n = min(size, cap)
+        remainder = pos if reverse else pos+n
+        if reverse:
+            pos += size-n
         if space() < RESERVE+n:
             reason = "space"
             break
@@ -93,8 +100,9 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None
                 piece = max(disk.unit, (n//(4*disk.unit))*disk.unit)
                 work.popleft()
                 if size > n:
-                    work.appendleft((pos+n, size-n, group))
-                for offset in reversed(range(0, n, piece)):
+                    work.appendleft((remainder, size-n, group))
+                offsets = range(0, n, piece)
+                for offset in (offsets if reverse else reversed(offsets)):
                     work.appendleft((pos+offset, min(piece,n-offset), group))
                 continue
             done.append((pos, n, "-" if refine else "*", "-"))
@@ -124,7 +132,7 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None
             recovered += n
         work.popleft()
         if size > n:
-            work.appendleft((pos+n, size-n, group))
+            work.appendleft((remainder, size-n, group))
         if time.monotonic()-start >= 10:
             reason = "slow_read"
             break
