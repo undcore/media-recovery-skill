@@ -14,6 +14,7 @@ from device import MIB, RESERVE, Stop, guard, restore
 from rescue import identity
 from triage import Parser, check, number, read_json, read_map
 from volumes import Volume, u
+from ntfs_streams import Packed, decompress
 from windows import Spans, legacy
 
 
@@ -122,7 +123,32 @@ def locate(image, offset, unit):
 
 def segments(image, entry):
     for a, n in entry.runs:
-        yield from image.split(a, n)
+        if a is None:
+            yield None, n, True
+        elif isinstance(a, Packed):
+            yield a, n, all(image.good.before(p+k)-image.good.before(p) == k for p,k in a.parts)
+        else:
+            yield from image.split(a, n)
+
+
+def physical_gaps(image, entry):
+    for a, n, ok in segments(image, entry):
+        if not ok:
+            if isinstance(a, Packed):
+                for p,k in a.parts:
+                    for start,length,covered in image.split(p,k):
+                        if not covered:
+                            yield [start,length]
+            else:
+                yield [a,n]
+
+
+def materialize(image, a, n):
+    if a is None:
+        return bytes(n)
+    if isinstance(a, Packed):
+        return decompress(b"".join(image.read(*part) for part in a.parts), n)
+    return image.read(a, n)
 
 
 def extract(image, entry, out, index, row, verify):
@@ -140,7 +166,7 @@ def extract(image, entry, out, index, row, verify):
                 if incomplete:
                     lengths.append([pos, n])
                 for rel in range(0, n, MIB):
-                    data = image.read(a+rel, min(n-rel, MIB))
+                    data = materialize(image, a+rel if isinstance(a, int) else a, min(n-rel, MIB))
                     h.update(data)
                     f.write(data)
             pos += n
@@ -167,7 +193,7 @@ def recycle(image, entries):
         if pair not in names or not 26 <= item.size <= 65536:
             continue
         try:
-            b = item.inline if item.inline is not None else b"".join(image.read(*r) for r in item.runs)
+            b = item.inline if item.inline is not None else b"".join(materialize(image, *r) for r in item.runs)
             if u(b, 8, 8) != names[pair].size:
                 continue
             version = u(b, 0, 8)
@@ -226,8 +252,8 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
             if item.metadata_only:
                 rows.append(dict(name=name, status="deleted_name_only"))
                 continue
-            gaps = [[a, n] for a, n, ok in segments(image, item) if not ok]
-            left = sum(n for _, n in gaps)
+            gaps = list(physical_gaps(image, item))
+            left = sum(n for _,n,ok in segments(image, item) if not ok)
             status = "candidate" if item.deleted else "incomplete" if left else "covered"
             row = dict(name=name, size=item.size, status=status, missing_bytes=left,
                        resident=item.inline is not None, extents=len(item.runs))
@@ -244,6 +270,7 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
             rows.append(row)
         image.verify()
         summary = dict(filesystem=volume.fs, metadata_skipped=volume.skipped, catalog=catalog,
+                       fallbacks=volume.fallbacks,
                        status_counts=dict(Counter(r["status"] for r in rows)),
                        format_counts=dict(Counter(r["format"]["check"] for r in rows if "format" in r)),
                        hash_counts=dict(Counter(r["hash_check"] for r in rows if "hash_check" in r)),

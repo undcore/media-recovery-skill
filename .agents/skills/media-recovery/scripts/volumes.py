@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import struct
 
 from device import guard, Stop
+from ntfs_streams import Packed, resolve_list, stream
 
 LIMIT = 1_000_000
 
@@ -45,9 +46,37 @@ class Volume:
     def __init__(self, image, offset, size):
         guard(0 <= offset < offset+size <= image.size, "partition_bounds")
         self.image, self.offset, self.size = image, offset, size
-        self.boot = self.read(0, 512)
-        guard(self.boot[510:] == b"\x55\xaa", "boot_signature")
+        self.fallbacks = []
+        try:
+            self.boot = self.read(0, 512)
+            guard(self.boot[510:] == b"\x55\xaa", "boot_signature")
+            if self.boot[3:11] == b"NTFS    ":
+                guard(self.valid_ntfs(self.boot), "boot_geometry")
+        except Stop:
+            candidates = []
+            for sector in (512, 4096):
+                if size <= sector:
+                    continue
+                try:
+                    backup = self.read(size-sector, 512)
+                except Stop:
+                    continue
+                if self.valid_ntfs(backup) and u(backup,11,2) == sector and (
+                        u(backup,40,8)+1)*sector == size:
+                    candidates.append(backup)
+            if len(candidates) != 1:
+                raise
+            self.boot = candidates[0]
+            self.fallbacks.append("ntfs_backup_boot")
         self.skipped = 0
+
+    def valid_ntfs(self, b):
+        sector = u(b,11,2)
+        total = u(b,40,8)
+        return (b[3:11] == b"NTFS    " and b[510:] == b"\x55\xaa" and
+                sector in (512,4096) and b[13] and not b[13] & (b[13]-1) and
+                0 < total*sector <= self.size and u(b,48,8) != u(b,56,8) and
+                all(0 < u(b,i,8)*b[13] < total for i in (48,56)))
 
     def read(self, pos, size):
         guard(0 <= pos <= pos+size <= self.size, "volume_bounds")
@@ -61,35 +90,25 @@ class Volume:
         else:
             entries = self.fat(b[3:11] == b"EXFAT   ")
         for item in entries:
-            item.runs = [(self.offset+p, n) for p, n in item.runs]
+            item.runs = [((p.absolute(self.offset) if isinstance(p, Packed) else
+                           None if p is None else self.offset+p), n) for p, n in item.runs]
         return entries
 
     def runlist(self, attr):
-        guard(len(attr) >= 64 and u(attr, 16, 8) == 0, "extent_continuation")
-        i, lcn, runs = u(attr, 32, 2), 0, []
-        guard(64 <= i < len(attr), "invalid_runs")
-        while i < len(attr) and attr[i]:
-            width, delta = attr[i] & 15, attr[i] >> 4
-            i += 1
-            guard(1 <= width <= 8 and 1 <= delta <= 8 and i+width+delta <= len(attr),
-                  "sparse_or_invalid_run")
-            count = u(attr, i, width)
-            i += width
-            lcn += int.from_bytes(attr[i:i+delta], "little", signed=True)
-            i += delta
-            guard(count and lcn >= 0 and (lcn+count)*self.cluster <= self.size, "run_bounds")
-            runs.append((lcn*self.cluster, count*self.cluster))
-        length = u(attr, 48, 8)
-        allocated = sum(n for _, n in runs)
-        guard(i < len(attr) and length == u(attr, 56, 8) and
-              length <= allocated == (u(attr, 24, 8)+1)*self.cluster, "incomplete_runs")
-        prev = 0
-        for a, n in sorted(runs):
-            guard(a >= prev, "overlapping_runs")
-            prev = a+n
-        return length, list(subset(runs, 0, length)), None
+        return stream([attr], self.cluster, self.size)
 
-    def record(self, raw, number):
+    @staticmethod
+    def value(attr):
+        start, n = u(attr, 20, 2), u(attr, 16)
+        guard(24 <= start <= start+n <= len(attr), "resident_bounds")
+        return bytes(attr[start:start+n])
+
+    def mft_raw(self, index):
+        n = self.record_size
+        guard(0 <= index < self.records, "mft_bounds")
+        return b"".join(self.read(p, count) for p,count in subset(self.layout, index*n, n))
+
+    def attributes(self, raw, number, base=0):
         buf = bytearray(raw)
         guard(buf[:4] == b"FILE", "not_file")
         usa, count = u(buf, 4, 2), u(buf, 6, 2)
@@ -98,41 +117,61 @@ class Volume:
             end = j*512
             guard(buf[end-2:end] == buf[usa:usa+2], "torn_record")
             buf[end-2:end] = buf[usa+j*2:usa+j*2+2]
-        guard(u(buf, 32, 8) == 0 and (usa < 48 or u(buf, 44) == number), "extension_record")
-        seq, flags = u(buf, 16, 2), u(buf, 22, 2)
+        guard(u(buf, 32, 8) == base and (usa < 48 or u(buf, 44) == number), "extension_record")
         i, end = u(buf, 20, 2), u(buf, 24)
         guard(usa+2*count <= i < end <= len(buf), "bad_record")
-        names, data = [], None
+        attrs = []
         while u(buf, i) != 0xffffffff:
-            kind, size = u(buf, i), u(buf, i+4)
-            guard(size >= 24 and i+size <= end and kind not in (0x20, 0xc0),
-                  "unsupported_attribute")
-            attr = buf[i:i+size]
+            size = u(buf, i+4)
+            guard(size >= 24 and i+size <= end and buf[i+8] in (0, 1), "bad_attribute")
+            attrs.append(bytes(buf[i:i+size]))
             i += size
-            if kind not in (0x30, 0x80) or attr[9]:
+        return u(buf, 16, 2), u(buf, 22, 2), attrs
+
+    def record(self, raw, number):
+        seq, flags, attrs = self.attributes(raw, number)
+        lists = [a for a in attrs if u(a,0) == 0x20]
+        guard(all(u(a,0) != 0xc0 for a in attrs), "reparse_point")
+        if lists:
+            guard(len(lists) == 1 and flags & 1, "ambiguous_list")
+            attrs = resolve_list(self, lists[0], number, seq, attrs)
+        names, chunks, data = [], [], None
+        for a in attrs:
+            if a[9]:
                 continue
-            guard(attr[8] in (0, 1) and u(attr, 12, 2) == 0, "special_stream")
-            if not attr[8]:
-                start, n = u(attr, 20, 2), u(attr, 16)
-                guard(24 <= start <= start+n <= size, "resident_bounds")
-                value = bytes(attr[start:start+n])
-            if kind == 0x30:
-                guard(not attr[8] and len(value) >= 66 and 66+value[64]*2 <= len(value),
-                      "invalid_filename")
+            if u(a,0) == 0x30:
+                guard(not a[8], "filename_layout")
+                value = self.value(a)
+                guard(len(value) >= 66 and 66+value[64]*2 <= len(value), "invalid_filename")
                 if value[65] != 2:
                     name = value[66:66+2*value[64]].decode("utf-16le")
                     names.append((u(value, 0, 6), u(value, 6, 2), name))
+            elif u(a,0) == 0x80:
+                chunks.append(a)
+        if chunks:
+            first = chunks[0]
+            if not first[8]:
+                guard(len(chunks) == 1 and not u(first,12,2), "resident_flags")
+                value = self.value(first)
+                data = (len(value), [], value)
             else:
-                guard(data is None, "multiple_streams")
                 try:
-                    data = self.runlist(attr) if attr[8] else (n, [], value)
+                    if number == 0:
+                        guard(not u(first,12,2), "special_mft")
+                    data = stream(chunks, self.cluster, self.size)
                 except Stop:
                     if flags & 1:
                         raise
-                    # A removed record may retain a name after the allocation is gone.
-                    # Never turn these offsets into a read request.
                     data = (None, [], None)
         return seq, flags, names, data
+
+    def bootstrap(self, source, primary, record):
+        _, flags, names, mft = self.record(self.read(source, record), 0)
+        guard(flags & 1 and any(n == "$MFT" for _,_,n in names) and mft and mft[1]
+              and mft[1][0][0] == primary, "mft_missing")
+        length, layout, _ = mft
+        guard(length % record == 0 and 6 <= length//record <= LIMIT, "mft_limit")
+        return length, layout
 
     def ntfs(self):
         b = self.boot
@@ -145,16 +184,19 @@ class Volume:
               0 < u(b, 40, 8)*sector <= self.size, "ntfs_geometry")
         self.size = u(b, 40, 8)*sector
         first = u(b, 48, 8)*self.cluster
-        _, flags, _, mft = self.record(self.read(first, record), 0)
-        guard(flags & 1 and mft and mft[1] and mft[1][0][0] == first, "mft_missing")
-        length, layout, _ = mft
-        guard(length % record == 0 and 6 <= length//record <= LIMIT, "mft_limit")
+        try:
+            length, layout = self.bootstrap(first, first, record)
+        except (Stop, UnicodeError):
+            mirror = u(b, 56, 8)*self.cluster
+            length, layout = self.bootstrap(mirror, first, record)
+            self.fallbacks.append("ntfs_mft_mirror")
+        self.layout, self.record_size, self.records = layout, record, length//record
         dirs, files = {}, []
         for index in range(5, length//record):
             if 6 <= index < 16:
                 continue
             try:
-                raw = b"".join(self.read(p, n) for p, n in subset(layout, index*record, record))
+                raw = self.mft_raw(index)
                 if raw[:4] == bytes(4):
                     continue
                 seq, flags, names, data = self.record(raw, index)

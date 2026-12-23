@@ -99,6 +99,68 @@ def fixture(folder, raw, truth):
                 hashes={k:hashlib.sha256(v).hexdigest() for k,v in truth.items()})
 
 
+def make_copy(folder, raw, gaps):
+    old = bytearray(raw)
+    lines, pos = ["0 ? 1"], 0
+    for p,n in sorted(gaps):
+        expect(pos <= p and p % 512 == n % 512 == 0, "gaps")
+        if p > pos:
+            lines.append(f"{pos} {p-pos} +")
+        lines.append(f"{p} {n} ?")
+        old[p:p+n] = bytes(n)
+        pos = p+n
+    if pos < len(raw):
+        lines.append(f"{pos} {len(raw)-pos} +")
+    (folder/"base.img").write_bytes(old)
+    (folder/"prior.map").write_text("\n".join(lines)+"\n")
+
+
+def worker(version, scenario):
+    root = ROOT/"p2-reference" if version == "P2" else ROOT
+    scripts = root/".agents/skills/media-recovery/scripts"
+    sys.path.insert(0, str(scripts))
+    import files
+    import windows
+    from device import Stop
+    expect(Path(files.__file__).parent == scripts and Path(windows.__file__).parent == scripts,
+           "version isolation")
+    cfg = json.loads(Path("config.json").read_text())
+    names = list(cfg["hashes"])
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+        directory = Path(tmp)
+        result = dict(version=version, scenario=scenario, exact=0)
+        start = time.perf_counter()
+        try:
+            out = directory/"offline"
+            summary = files.recover(Path("base.img"), out, table=Path("prior.map"), targets=names)
+            result["fallbacks"] = summary.get("fallbacks", [])
+        except Stop as exc:
+            result["stop"] = str(exc)
+        result["seconds"] = round(time.perf_counter()-start, 4)
+        if "stop" not in result:
+            rows = json.loads((out/"index.json").read_text())["files"]
+            for row in rows:
+                if row["status"] == "covered":
+                    body = (out/row["output"]).read_bytes()
+                    expect(hashlib.sha256(body).hexdigest() == cfg["hashes"][row["name"]], "false positive")
+                    result["exact"] += 1
+        print("PAIR", json.dumps(result))
+        if scenario in ("double", "no-boot"):
+            expect("stop" in result, "unsafe fallback")
+        elif version != "P2":
+            expect(result["exact"] == 37, "unsupported target")
+        elif scenario == "clean":
+            expect(result["exact"] == 34, "P2 baseline changed")
+        else:
+            expect("stop" in result, "P2 metadata baseline changed")
+
+
+def run_pair(folder, scenario, order=("P2","P2.5")):
+    for version in order:
+        subprocess.run([sys.executable, "-B", "-u", str(Path(__file__).resolve()), version, scenario],
+                       cwd=folder, check=True, timeout=120)
+
+
 def main(folder):
     from windows_files import formatted, SIZE
     from windows_lab import mounted
@@ -112,6 +174,14 @@ def main(folder):
     raw = vhd.read_bytes()[:SIZE]
     config = fixture(folder, raw, truth)
     (folder/"config.json").write_text(json.dumps(config))
+    boot = [config["start"], 512]
+    mft = [config["mft"], 1024]
+    cases = {"clean":[], "boot":[boot], "record":[mft], "both":[boot,mft],
+             "double":[mft, [config["mirror"],1024]],
+             "no-boot":[boot,[config["start"]+config["length"]-512,512]]}
+    for name, holes in cases.items():
+        make_copy(folder, raw, holes)
+        run_pair(folder, name)
     expect(original == hashlib.sha256(vhd.read_bytes()).digest(), "VHD changed")
 
 
@@ -119,6 +189,9 @@ if __name__ == "__main__":
     expect(os.environ.get("GITHUB_ACTIONS") == "true" and
            os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
            os.environ.get("RUNNER_OS") == "Windows", "hosted Windows only")
+    if len(sys.argv) == 3:
+        worker(*sys.argv[1:])
+        sys.exit(0)
     with tempfile.TemporaryDirectory() as tmp:
         main(Path(tmp).resolve())
     expect(not Path(tmp).exists(), "cleanup")
