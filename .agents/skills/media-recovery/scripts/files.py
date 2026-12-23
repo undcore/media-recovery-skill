@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import tempfile
 import sys
 from types import SimpleNamespace
 
@@ -157,7 +159,10 @@ def extract(image, entry, out, index, row, verify):
     target = out / (f"{index:08d}" + suffix)
     h = hashlib.sha256()
     lengths, pos = [], 0
-    with target.open("xb") as f:
+    compressed = any(isinstance(a, Packed) for a,_ in entry.runs)
+    # Do not publish a normal file if a later compression unit cannot decode.
+    with (tempfile.SpooledTemporaryFile(max_size=MIB, dir=out) if compressed
+          else target.open("xb")) as f:
         if entry.inline is not None:
             h.update(entry.inline)
             f.write(entry.inline)
@@ -166,13 +171,26 @@ def extract(image, entry, out, index, row, verify):
                 if incomplete:
                     lengths.append([pos, n])
                 for rel in range(0, n, MIB):
-                    data = materialize(image, a+rel if isinstance(a, int) else a, min(n-rel, MIB))
+                    try:
+                        data = materialize(image, a+rel if isinstance(a, int) else a, min(n-rel, MIB))
+                    except Stop as exc:
+                        if not isinstance(a, Packed) or str(exc) in ("short_image", "missing_metadata"):
+                            raise
+                        row["status"] = "invalid_compression"
+                        return
                     h.update(data)
                     f.write(data)
             pos += n
         guard(f.tell() == entry.size-row["missing_bytes"], "short_output")
-        f.flush()
-        os.fsync(f.fileno())
+        if compressed:
+            f.seek(0)
+            with target.open("xb") as dest:
+                shutil.copyfileobj(f, dest, MIB)
+                dest.flush()
+                os.fsync(dest.fileno())
+        else:
+            f.flush()
+            os.fsync(f.fileno())
     row.update(output=target.name, sha256=h.hexdigest())
     if incomplete:
         row["logical_pieces"] = lengths
@@ -264,7 +282,7 @@ def recover(path, out, *, table=None, complete=False, targets=None, catalog=Fals
                     missing.append(gaps)
                 if not left or left < item.size:
                     extract(image, item, out, i, row, verify)
-                    if not left and hashes and name in hashes:
+                    if not left and hashes and name in hashes and "sha256" in row:
                         row["hash_check"] = ("match" if row["sha256"] == hashes[name].lower()
                                              else "mismatch")
             rows.append(row)

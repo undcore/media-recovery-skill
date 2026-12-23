@@ -153,13 +153,14 @@ def resolve_list(volume, raw, number, seq, attrs):
         listing = b"".join(volume.read(a,n) for a,n in runs)
     else:
         listing = volume.value(raw)
-    offset, found, cache = 0, [], {number: attrs}
+    offset, found, cache = 0, [], {number: (seq, attrs)}
     while offset < len(listing):
         kind = field(listing, offset, 4)
         size = field(listing, offset+4, 2)
         guard(size >= 26 and offset+size <= len(listing), "invalid_list_entry")
         row = listing[offset:offset+size]
         offset += size
+        guard(kind != 0xc0, "reparse_point")
         if kind not in (0x30, 0x80) or row[6]:
             continue
         ident, version = field(row, 16, 6), field(row, 22, 2)
@@ -170,10 +171,10 @@ def resolve_list(volume, raw, number, seq, attrs):
             actual, flags, attributes = volume.attributes(volume.mft_raw(ident), ident, ref)
             guard(actual == version and flags & 1 and all(field(a,0,4) != 0xc0 for a in attributes),
                   "stale_extension")
-            cache[ident] = attributes
-        elif ident == number:
-            guard(seq == version, "stale_base")
-        matches = [a for a in cache[ident] if field(a, 0, 4) == kind and not a[9]
+            cache[ident] = actual, attributes
+        current, attributes = cache[ident]
+        guard(current == version, "stale_reference")
+        matches = [a for a in attributes if field(a, 0, 4) == kind and not a[9]
                    and field(a, 14, 2) == tag and (field(a,16,8) if a[8] else 0) == vcn]
         guard(len(matches) == 1, "ambiguous_attribute")
         found.append(matches[0])

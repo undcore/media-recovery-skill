@@ -115,11 +115,13 @@ def make_copy(folder, raw, gaps):
     (folder/"prior.map").write_text("\n".join(lines)+"\n")
 
 
-def timed_trial(version, scenario, cfg, root, files, windows):
+def timed_trial(version, scenario, cfg, files, windows):
     from win_disk import WindowsDisk, win_error
     names = list(cfg["hashes"])[:34]
     base, table = Path("base.img"), Path("prior.map")
     budget = scenario == "limited"
+    transient = scenario == "transient"
+    faults = set(cfg["faults"])
     options = {"adaptive":True} if version != "P2" else {}
     # One clean output per invocation, including every repetition.
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
@@ -145,11 +147,14 @@ def timed_trial(version, scenario, cfg, root, files, windows):
             try:
                 # A slow region has a constant transfer rate for either scheduler.
                 delayed = sum(max(0, min(pos+n,a+k)-max(pos,a)) for a,k in cfg["slow"])
-                if any(pos <= a < pos+n for a in cfg["faults"]):
+                fault = next((a for a in faults if pos <= a < pos+n), None)
+                if fault is not None:
+                    if transient:
+                        faults.remove(fault)
                     failures += 1
                     time.sleep(.09)
                     raise win_error(23)
-                time.sleep(.001+.24*delayed/MB)
+                time.sleep(.001 if transient else .001+.24*delayed/MB)
                 data = original(pos,n)
                 seen.append((pos,n))
                 return data
@@ -165,7 +170,7 @@ def timed_trial(version, scenario, cfg, root, files, windows):
             expect(initial["status"] == "partial", "sweep incomplete")
             result = windows.execute(disk, disk.token, True, wanted=wanted,
                                      resume=True, refine=True, **options)
-            expect(result["selected_pending"] == 4*512, "fault isolation")
+            expect(result["selected_pending"] == (0 if transient else 4*512), "fault isolation")
         out = path/"final"
         files.recover(base, out, table=table, targets=names, patch=job, paired=True)
         elapsed = time.perf_counter()-start
@@ -178,7 +183,7 @@ def timed_trial(version, scenario, cfg, root, files, windows):
                 expect(hashlib.sha256(body).hexdigest() == cfg["hashes"][row["name"]],
                        "incorrect completed payload")
                 exact += 1
-        expect(len(rows) == 34 and (budget or exact == 30), "full recovery control")
+        expect(len(rows) == 34 and (budget or exact == (34 if transient else 30)), "full recovery control")
         print("TIMED", json.dumps(dict(version=version, scenario=scenario, exact=exact,
               seconds=round(elapsed,4), service=round(service,4), requests=requests,
               errors=failures, requested=requested, gained=sum(n for p,n in seen))))
@@ -194,8 +199,8 @@ def worker(version, scenario):
     expect(Path(files.__file__).parent == scripts and Path(windows.__file__).parent == scripts,
            "version isolation")
     cfg = json.loads(Path("config.json").read_text())
-    if scenario in ("limited","full"):
-        return timed_trial(version, scenario, cfg, root, files, windows)
+    if scenario in ("limited","full","transient"):
+        return timed_trial(version, scenario, cfg, files, windows)
     names = list(cfg["hashes"])
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
         directory = Path(tmp)
@@ -257,7 +262,7 @@ def main(folder):
     prior = hashlib.sha256((folder/"base.img").read_bytes()).digest()
     with mounted(vhd):
         for repeat in range(3):
-            for i, name in enumerate(("limited","full")):
+            for i, name in enumerate(("limited","full","transient")):
                 order = ("P2","P2.5") if (repeat+i)%2 == 0 else ("P2.5","P2")
                 run_pair(folder, name, order)
     expect(prior == hashlib.sha256((folder/"base.img").read_bytes()).digest(), "base changed")
