@@ -1,4 +1,4 @@
-"""P3. Reconcile copies and records offline. Only windows.py performs device reads."""
+"""P3.5. Reconcile copies and records offline. Only windows.py performs device reads."""
 from bisect import bisect_right
 from collections import Counter
 from contextlib import ExitStack
@@ -11,6 +11,7 @@ import re
 import sys
 
 from device import MIB, Stop, guard
+import copy_checks
 import files
 from ntfs_streams import Packed
 import records
@@ -52,13 +53,16 @@ def logical_hash(view, entry):
     return h.hexdigest()
 
 
-def agrees_on_covered(image, entry, path):
-    """A mismatch rules out a prior copy. Agreement cannot prove the missing bytes."""
+def copy_evidence(image, entry, path, unit):
+    """Inspect a saved file without treating internal consistency as proof of identity."""
+    if check(path).st_size != entry.size:
+        return "size_mismatch"
     with path.open("rb") as f:
         before = identity(f, source=True)
         offset = 0
         matched = True
-        for pos,n,ok in files.segments(image, entry):
+        parts = list(files.segments(image, entry))
+        for pos,n,ok in parts:
             if ok:
                 f.seek(offset)
                 for rel in range(0,n,MIB):
@@ -70,8 +74,13 @@ def agrees_on_covered(image, entry, path):
             if not matched:
                 break
             offset += n
+        result = "covered_mismatch"
+        if matched:
+            result = copy_checks.embedded(f, entry.size)
+            if result == "unchecked" and copy_checks.fill_at_gap(f, parts, unit):
+                result = "fill_suspect"
         guard(before == identity(f, source=True), "input_changed")
-        return matched
+        return result
 
 
 def previous(copies, prior, names):
@@ -107,7 +116,7 @@ def previous(copies, prior, names):
     return paths, stats
 
 
-def classify(image, raw, item, copies, expected):
+def classify(image, raw, item, copies, expected, row, unit, retry_fill):
     same_size = [p for p in copies if check(p).st_size == item.size]
     if expected and any(checksum(p) == expected for p in same_size):
         return "saved_verified", [], None
@@ -117,7 +126,11 @@ def classify(image, raw, item, copies, expected):
             actual = logical_hash(image, item)
             if expected and actual != expected:
                 return "hash_conflict", [], None
-            if any(checksum(p) == actual for p in same_size):
+            matches = [checksum(p) == actual for p in same_size]
+            if copies and not expected:
+                row["copy_checks"] = ["matches_image" if match else "covered_mismatch"
+                                      for match in matches] + ["size_mismatch"]*(len(copies)-len(matches))
+            if any(matches):
                 return "saved_matches_image", [], None
         return "image_verified" if expected else "map_covered", [], image
     if expected:
@@ -127,8 +140,13 @@ def classify(image, raw, item, copies, expected):
         except Stop as exc:
             if str(exc) in ("short_image", "missing_metadata"):
                 raise
-    elif any(agrees_on_covered(image,item,p) for p in same_size):
-        return "unverified_copy", [], None
+    elif copies:
+        checks = [copy_evidence(image,item,p,unit) for p in copies]
+        row["copy_checks"] = checks
+        # One plausible alternate copy is enough to defer a new device request.
+        if any(c not in copy_checks.STRONG and not (retry_fill and c == "fill_suspect")
+               for c in checks):
+            return "unverified_copy", [], None
     return "pending", gaps, None
 
 
@@ -165,7 +183,7 @@ def reviewed_ranges(path, disk, resume, refine):
 
 def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, copies=None,
             prior=None, extraction_log=None, copy_log=None, exclude=None, patch=None,
-            paired=False, export=False):
+            paired=False, export=False, retry_fill=False):
     guard(isinstance(targets,list) and targets and all(isinstance(t,str) and t for t in targets)
           and len(targets) == len(set(targets)), "invalid_targets")
     guard(unit in (512,4096) and (patch is not None) == paired, "check_pair")
@@ -181,7 +199,7 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
     warnings = []
     if check(path).st_mtime_ns > check(table).st_mtime_ns:
         warnings.append("image_newer_than_map")
-    report = dict(inventory=counts, warnings=warnings)
+    report = dict(inventory=counts, warnings=warnings, retry_fill=retry_fill)
     if counts and (counts["skipped"] or counts["errors"]):
         warnings.append("incomplete_inventory")
     if extraction_log:
@@ -235,7 +253,8 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
             expected = hashes.get(name,"").lower()
             row["existing"] = bool(saved.get(name))
             try:
-                status, gaps, view = classify(image,raw,item,saved.get(name,[]),expected)
+                status, gaps, view = classify(image,raw,item,saved.get(name,[]),expected,
+                                              row,unit,retry_fill)
             except Stop as exc:
                 if str(exc) in ("short_image","input_changed","missing_metadata"):
                     raise
@@ -245,6 +264,11 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
                 row["missing_bytes"] = 0
                 files.extract(view,item,out,i,row,False)
                 guard("sha256" in row and (not expected or expected == row["sha256"]), "export_mismatch")
+                if not expected:
+                    with (out/row["output"]).open("rb") as stream:
+                        row["export_check"] = copy_checks.embedded(stream, item.size)
+                    if row["export_check"] in copy_checks.STRONG:
+                        status = "export_conflict"
             if gaps:
                 split = route(gaps,unit,blocked,retry)
                 if item.record_number in ids:
@@ -262,7 +286,9 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
         totals = dict(Counter(r["status"] for r in rows))
         def count(groups):
             return Spans((a,a+n) for group in groups for a,n in group).prefix[-1]
-        summary = dict(statuses=totals, warnings=warnings, sweep_bytes=count(plan["sweep"]),
+        checks = Counter(c for r in rows for c in r.get("copy_checks",[]))
+        summary = dict(statuses=totals, copy_checks=dict(checks), warnings=warnings,
+                       sweep_bytes=count(plan["sweep"]),
                        refine_bytes=count(plan["refine"]), held_bytes=count([held]))
         report.update(summary=summary, files=rows, fallbacks=volume.fallbacks, held=held)
         files.write_json(out/"report.json",report)
@@ -291,6 +317,8 @@ def main():
         parser.add_argument("--"+flag,type=Path)
     parser.add_argument("--confirm-pair",action="store_true")
     parser.add_argument("--export",action="store_true")
+    parser.add_argument("--retry-fill",action="store_true",
+                        help="Include reviewed uniform gaps in the plan. Legitimate padding can match.")
     parser.add_argument("--offset",type=int)
     parser.add_argument("--unit",type=int,choices=(512,4096),default=512)
     a = parser.parse_args()
@@ -298,7 +326,8 @@ def main():
         result = analyze(a.image,a.table,a.out,read_json(a.select),unit=a.unit,offset=a.offset,
                          copies=a.copies,prior=a.prior,extraction_log=a.extraction_log,
                          copy_log=a.copy_log,exclude=a.exclude,patch=a.patch,paired=a.confirm_pair,
-                         hashes=read_json(a.hashes) if a.hashes else None,export=a.export)
+                         hashes=read_json(a.hashes) if a.hashes else None,export=a.export,
+                         retry_fill=a.retry_fill)
         print(json.dumps(result))
         return int(bool(result["warnings"] or set(result["statuses"])-{
             "saved_verified","saved_matches_image","image_verified","unrecorded_verified","map_covered"}))

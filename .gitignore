@@ -18,6 +18,10 @@
 !/tools/windows_history.py
 !/tests/test_history.py
 !/.agents/skills/media-recovery/scripts/history.py
+!/.agents/skills/media-recovery/scripts/copy_checks.py
+!/.agents/skills/media-recovery/scripts/review.py
+!/tools/compare_history.py
+!/tests/test_copy_checks.py
 !/.agents/skills/media-recovery/scripts/records.py
 !/tests/test_adaptive.py
 !/.agents/skills/media-recovery/scripts/adaptive.py

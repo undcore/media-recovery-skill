@@ -28,6 +28,23 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gddrescue mtools
       - name: Check FAT16 payloads and compare GNU ddrescue coverage
         run: python3 -B tools/recovery_lab.py --gnu
+  windows-copy-checks:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2711cca03b7a2704920e607858e08f124cab8c01
+          path: p3-reference
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare recovery without source hashes on the same read-only VHD
+        run: python -B -u tools/compare_history.py
   windows-history:
     runs-on: windows-2022
     timeout-minutes: 12
