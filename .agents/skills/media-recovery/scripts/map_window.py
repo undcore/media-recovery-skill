@@ -14,7 +14,7 @@ KINDS = {"data":"일반","resident":"MFT 내부","packed":"압축 단위"}
 MODES = {"전체 파일":"all","미확보 포함":"missing","실패 포함":"bad"}
 REASONS = {"empty":"빈 파일","resident":"위치가 확인되지 않은 MFT 내부 파일",
            "sparse":"전체 희소 영역","ambiguous":"중복 경로"}
-COLS, ROWS = 64,14
+COLS, ROWS, PAGE = 64,14,250
 
 
 def intersects(spans,a,b):
@@ -97,7 +97,18 @@ class MapWindow:
         box = ttk.Combobox(strip,state="readonly",textvariable=self.mode,values=list(MODES),width=13)
         box.pack(side="right")
         self.mode.trace_add("write",lambda *_:self.select(*self.selected))
-        self.caption = label(right,"파일을 선택하면 위치를 표시합니다.",13,TEAL,True,padx=9,pady=9)
+        def pager(parent,side):
+            buttons = frame(parent)
+            buttons.pack(side="right")
+            for title,d in (("‹",-1),("›",1)):
+                move = button(buttons,title,lambda n=d:self.page(side,n))
+                move.configure(width=2,padding=(4,3))
+                move.pack(side="left")
+        pager(strip,"links")
+        title = frame(right,padx=6,pady=4)
+        title.pack(fill="x")
+        pager(title,"parts")
+        self.caption = label(title,"파일을 선택하면 위치를 표시합니다.",13,TEAL,True,padx=3,pady=5)
         self.caption.pack(fill="x")
         self.listing = self.table(left,[("경로",215),("미확보 B",101),("실패 B",92)])
         self.parts = self.table(right,[("시작 LBA",94),("끝 LBA",94),("길이 B",88),("파일 위치 B",97),("유형",79)])
@@ -113,6 +124,9 @@ class MapWindow:
         self.view = (0,self.stop)
         self.selected = (0,min(self.stop,1))
         self.links = {}
+        self.sorted_names = []
+        self.extents = ()
+        self.first_name = self.first_part = 0
         self.names = {}
         self.runs = {}
         if name:
@@ -131,7 +145,7 @@ class MapWindow:
             tree.column(key,width=n,minwidth=54,stretch=i==0,
                         anchor="w" if key in ("경로","유형") else "e")
             tree.heading(key,text=key)
-        Explorer.scroll(None,parent,tree)
+        Explorer.scroll(parent,tree)
         return tree
 
     def paint(self):
@@ -163,9 +177,9 @@ class MapWindow:
         col,row = int(e.x//self.dx),int(e.y//self.dy)
         i = row*COLS+col
         if 0<=col<COLS and 0<=row<ROWS and i+1<len(self.edges):
-            self.select(self.edges[i],self.edges[i+1])
+            self.select(self.edges[i],self.edges[i+1],True)
 
-    def select(self,p,q):
+    def select(self,p,q,follow=False):
         self.selected = p,q
         self.lba.set(str(p))
         a,b = p*self.unit,q*self.unit
@@ -175,29 +189,63 @@ class MapWindow:
         self.info.configure(text=f"선택 LBA {p:,}–{q-1:,}    /    {b-a:,} B"
                             f"    ·    읽기 제안 {proposed:,} B    ·    생략된 메타데이터 {self.app.current.summary['metadata_skipped']:,}건")
         self.stats.configure(text="       ".join(f"{KEYS[k]}  {s[k]:,} B" for k in KEYS))
-        names = sorted(self.links,key=lambda n:(-self.links[n][2],-self.links[n][1],n))
-        self.counter.configure(text=f"선택 구간 연결 파일  {len(names):,}개" if names else "해당 조건의 연결 파일 없음")
+        self.sorted_names = sorted(self.links,key=lambda n:(-self.links[n][2],-self.links[n][1],n))
+        self.first_name = 0
+        self.show_links()
+        if follow:
+            self.focus(self.sorted_names[0] if self.sorted_names else None)
+        else:
+            self.paint()
+
+    def page(self,side,delta):
+        if side=="links":
+            start = self.first_name+delta*PAGE
+            if 0<=start<len(self.sorted_names):
+                self.first_name = start
+                self.show_links()
+        else:
+            start = self.first_part+delta*PAGE
+            if 0<=start<len(self.extents):
+                self.first_part = start
+                self.show_parts()
+
+    def show_links(self):
+        start,total = self.first_name,len(self.sorted_names)
+        label = "연결 파일 없음" if not total else f"연결 {total:,}개"
+        if total>PAGE:
+            label += f"  ·  {start//PAGE+1}/{(total+PAGE-1)//PAGE}"
+        self.counter.configure(text=label)
         self.listing.delete(*self.listing.get_children())
         self.names = {}
-        for name in names:
+        for name in self.sorted_names[start:start+PAGE]:
             _,lost,bad = self.links[name]
             iid = self.listing.insert("","end",values=(self.title(name),f"{lost:,}",f"{bad:,}"))
             self.names[iid] = name
-        self.paint()
 
     def focus(self,name):
         self.focused = name
         self.overlay = self.index.extent_bytes(name)
-        runs = self.index.by_name.get(name,())
+        self.extents = self.index.by_name.get(name,())
+        self.first_part = 0
+        self.show_parts()
+        self.paint()
+
+    def show_parts(self):
+        name = self.focused
         self.parts.delete(*self.parts.get_children())
         self.runs = {}
-        for e in runs:
+        if not name:
+            self.caption.configure(text="이 칸에서 연결된 파일을 찾지 못했습니다.")
+            return
+        start = self.first_part
+        for e in self.extents[start:start+PAGE]:
             values = (f"{e.start//self.unit:,}",f"{(e.end-1)//self.unit:,}",
                       f"{e.end-e.start:,}",f"{e.logical:,}",KINDS[e.kind])
             self.runs[self.parts.insert("","end",values=values)] = e
-        reason = REASONS.get(self.index.unlocated.get(name),f"{len(runs):,}구간")
+        reason = REASONS.get(self.index.unlocated.get(name),f"{len(self.extents):,}구간")
+        if len(self.extents)>PAGE:
+            reason += f"  {start//PAGE+1}/{(len(self.extents)+PAGE-1)//PAGE}"
         self.caption.configure(text=f"{reason}   ·   {self.title(name)}")
-        self.paint()
 
     def pick(self,event=None):
         ids = self.listing.selection()
@@ -210,11 +258,11 @@ class MapWindow:
             e = self.runs[ids[0]]
             self.frame(e.start//self.unit,(e.end-1)//self.unit+1)
 
-    def frame(self,p,q):
+    def frame(self,p,q,follow=False):
         width = min(self.stop,max(COLS*ROWS,2*(q-p)))
         start = max(0,min(self.stop-width,(p+q-width)//2))
         self.view = (start,start+width)
-        self.select(p,q)
+        self.select(p,q,follow)
 
     def fit(self):
         if self.overlay.edges:
@@ -248,7 +296,7 @@ class MapWindow:
             self.info.configure(text=f"0부터 {self.stop-1:,} 사이의 섹터 번호를 입력하세요.")
             return
         p = int(text)
-        self.frame(p,p+1)
+        self.frame(p,p+1,True)
 
     def next_bad(self):
         edges = self.index.bad.edges
@@ -257,7 +305,7 @@ class MapWindow:
             return
         i = bisect_right(edges,self.selected[0]*self.unit)
         i = (i+i%2)%len(edges)
-        self.frame(edges[i]//self.unit,edges[i+1]//self.unit)
+        self.frame(edges[i]//self.unit,edges[i+1]//self.unit,True)
 
     def reveal(self):
         if self.focused:

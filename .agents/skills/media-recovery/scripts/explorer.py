@@ -416,7 +416,8 @@ class Explorer:
             self.root.after_cancel(self.pending_search)
         self.form(True)
 
-    def scroll(self, parent, tree):
+    @staticmethod
+    def scroll(parent, tree):
         y = ttk.Scrollbar(parent,orient="vertical",command=tree.yview)
         x = ttk.Scrollbar(parent,orient="horizontal",command=tree.xview)
         tree.configure(yscrollcommand=y.set,xscrollcommand=x.set)

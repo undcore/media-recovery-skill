@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import random
+import struct
 import tempfile
 import time
 import tkinter as tk
@@ -263,6 +264,85 @@ def run(folder,fs):
            "inputs changed")
 
 
+def bulk(folder):
+    """FAT16 layout made directly in a local file, with an explicit volume offset."""
+    unit=4096
+    total=22000
+    start=256
+    fat_len=12
+    heap=1+fat_len*2+4
+    base=folder/'bulk.img'
+    table=folder/'bulk.map'
+    boot=bytearray(unit)
+    boot[:11]=b'\xeb\x3c\x90LABFAT16'
+    struct.pack_into('<HBHBHHBHHHII',boot,11,unit,1,1,2,512,total,248,fat_len,32,64,start,0)
+    struct.pack_into('<BBBI11s8s',boot,36,128,0,41,42,b'NO NAME    ',b'FAT16   ')
+    boot[510:512]=b'\x55\xaa'
+    fat=bytearray(fat_len*unit)
+    struct.pack_into('<HH',fat,0,0xfff8,0xffff)
+    rootdir=bytearray(unit*4)
+    gaps=[]
+    with base.open('xb') as img:
+        img.truncate((start+total)*unit)
+        for d in range(40):
+            first=2+d*4
+            struct.pack_into('<11sB10xHHHI',rootdir,d*32,f'FOLD{d:04d}   '.encode(),16,0,33,first,0)
+            for j in range(4):
+                struct.pack_into('<H',fat,(first+j)*2,first+j+1 if j<3 else 65535)
+            sub=bytearray(unit*4)
+            for i in range(500):
+                idx=d*500+i
+                cluster=162+idx
+                struct.pack_into('<H',fat,cluster*2,65535)
+                struct.pack_into('<11sB10xHHHI',sub,i*32,f'ITEM{i:04d}BIN'.encode(),32,0,33,cluster,2500)
+                if idx%100==0:gaps.append((start+heap+cluster-2)*unit)
+            img.seek((start+heap+first-2)*unit)
+            img.write(sub)
+        img.seek(start*unit)
+        img.write(boot+fat+fat+rootdir)
+    p=0
+    with table.open('w') as t:
+        t.write('0 ? 1\n')
+        for j,g in enumerate(gaps):
+            state='-' if j%10==0 else '?'
+            t.write(f'{p} {g-p} +\n{g} 4096 {state}\n')
+            p=g+4096
+        t.write(f'{p} {(start+total)*unit-p} +\n')
+    started = clock()
+    project = Project(dict(image=str(base),table=str(table)),unit,start*unit)
+    index = project.map
+    print("4KiB: 20000 files, catalog incl index ms",round((clock()-started)*1000,2),
+          "index only ms",round(index.build_seconds*1000,2))
+    expect(len(project.rows)==20000,"catalog size")
+    for i in range(20000):
+        p = (start+heap+160+i)*unit
+        name = f"FOLD{i//500:04d}/ITEM{i%500:04d}.BIN"
+        extent, = index.by_name[name]
+        expect((extent.start,extent.end)==(p,p+2500),"4KiB extent")
+        expect(set(index.links(p,p+unit))=={name} and not index.links(p+2500,p+unit),"4KiB slack")
+    root = tk.Tk()
+    try:
+        app = Explorer(root)
+        app.show(project)
+        root.update()
+        app.map_button.invoke()
+        w = app.map_window
+        root.update()
+        started = clock()
+        w.select(0,w.stop)
+        root.update()
+        print("4KiB: 20000 links, first page incl Tk ms",round((clock()-started)*1000,2))
+        expect(len(w.links)==20000 and len(w.names)==250,"page size")
+        w.page("links",1)
+        expect(len(w.names)==250 and w.first_name==250,"page turn")
+        w.mode.set("실패 포함")
+        expect(len(w.links)==20,"4KiB bad only")
+        w.mode.set("미확보 포함")
+        expect(len(w.links)==200,"4KiB missing only")
+    finally:
+        root.destroy()
+
+
 if __name__=="__main__":
     expect(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")
            =="github-hosted" and os.environ.get("RUNNER_OS")=="Windows","hosted Windows only")
@@ -271,3 +351,7 @@ if __name__=="__main__":
             run(Path(tmp).resolve(),fs)
         expect(not Path(tmp).exists(),"cleanup")
         print(fs,"source unchanged, detached and cleaned")
+    with tempfile.TemporaryDirectory() as tmp:
+        bulk(Path(tmp).resolve())
+    expect(not Path(tmp).exists(),"bulk cleanup")
+    print("4KiB: 20000 exact round trips, tail slack excluded, cleaned")
