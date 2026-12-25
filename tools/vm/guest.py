@@ -114,6 +114,29 @@ image = (root / "usb/recovered.img").read_bytes()
 pos = 8192*512
 assert image[:pos] == truth[:pos] and image[pos+512:] == truth[pos+512:]
 assert image[pos:pos+512] == bytes(512) and truth[pos:pos+512] != bytes(512)
+# Independent sector reads on the same read-only USB guest device. No test-mode mask.
+import adaptive
+import io
+photo = root/"photo.img"
+table = root/"photo.map"
+assert again.size==len(truth) and again.unit==512 and again.bus=="usb"
+assert device.get(replacement,"ro")=="1"
+length = 25*512
+subprocess.run(["/usr/bin/ddrescue","-d","-q","-c1","-i",str(pos),"-o0","-s",str(length),
+                str(name(replacement)),str(photo),str(table)],check=True,timeout=60)
+expected = bytes(512)+truth[pos+512:pos+length]
+assert photo.read_bytes()==expected
+parts = [(0,pos,"!?","-"),(pos,length,"?","-"),(pos+length,len(truth)-pos-length,"!?","-")]
+memory = io.BytesIO(bytes(len(truth)))
+def save_parts(rows,reason):
+    parts[:] = rows
+with again.connect():
+    for refine in (False,True):
+        adaptive.copy(again,memory,parts,save_parts,lambda:1<<30,lambda:False,
+                      refine=refine,groups=[(length,[(pos,pos+length)])])
+assert memory.getvalue()[pos:pos+length]==expected
+assert [(p,n) for p,n,state,_ in parts if state=="-"]==[(pos,512)]
+print("LAB_GUIDED virtual USB: GNU and adaptive agree on 24 readable sectors and 1 bad sector")
 for node in (ata, replacement):
     assert int(device.get(node, "stat").split()[6]) == 0
 print("PASS: exactly one bad sector, no source sectors written")
