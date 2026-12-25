@@ -182,15 +182,19 @@ def selected_reference(folder, source, truth):
             expect(p%B==n%B==0,"unaligned GNU map")
             copied.update(range(p//B,(p+n)//B))
     expect(copied==expected-{bad},"GNU progress mismatch")
-    # Diagnostic only. Retain the original unpinned settings as a separate observation.
-    alt = folder/"default.img"
-    subprocess.run(["ddrescue","--quiet","--test-mode="+str(mask),"-m",str(domain),
-                    "--extend-outfile="+str(N*B),str(source),str(alt),str(folder/"default.map")],
-                   check=True,timeout=40)
-    other = alt.read_bytes()
-    print("Default geometry diagnostic: length",len(other),"expected",len(gnu),
-          "prefix equal",other==gnu[:len(other)],"selected sectors matching",
-          sum(other[i*B:(i+1)*B]==gnu[i*B:(i+1)*B] for i in expected))
+    # One change at a time from the original unpinned run. Never use personal images.
+    for label,flags in (("default",[]),("sector",["-c1"]),("offsets",["-i0","-o0"]),
+                        ("presized",[]),("retry",["-r1"])):
+        alt = folder/(label+".img")
+        if label=="presized":
+            with alt.open("xb") as f:
+                f.truncate(N*B)
+        subprocess.run(["ddrescue","--quiet","--test-mode="+str(mask),"-m",str(domain),
+                        "--extend-outfile="+str(N*B),*flags,str(source),str(alt),
+                        str(folder/(label+".map"))],check=True,timeout=40)
+        other = alt.read_bytes()
+        print("GNU diagnostic",label,"equal",other==gnu,"different selected LBAs",
+              [i for i in sorted(expected) if other[i*B:(i+1)*B]!=gnu[i*B:(i+1)*B]])
     wanted = range_groups(review.plan["plan"]["sweep"],N*B,B)
     def read(p,n):
         expect(set(range(p//B,(p+n)//B))<=expected,"off domain")
