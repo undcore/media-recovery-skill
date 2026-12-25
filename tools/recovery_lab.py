@@ -168,7 +168,9 @@ def selected_reference(folder, source, truth):
     mask = folder/"bad.map"
     mask.write_text(f"0 + 1\n0 {bad*B} +\n{bad*B} {B} -\n{(bad+1)*B} {(N-bad-1)*B} +\n")
     out,log = folder/"selected.img",folder/"selected.map"
-    subprocess.run(["ddrescue","--quiet","--test-mode="+str(mask),"-m",str(domain),
+    with out.open("xb") as fresh:
+        fresh.truncate(N*B)
+    subprocess.run(["ddrescue","--quiet","-c1","-i0","-o0","--test-mode="+str(mask),"-m",str(domain),
                     "--extend-outfile="+str(N*B),str(source),str(out),str(log)],check=True,timeout=40)
     gnu = out.read_bytes()
     wanted = range_groups(review.plan["plan"]["sweep"],N*B,B)
@@ -188,7 +190,12 @@ def selected_reference(folder, source, truth):
     oracle = bytearray(N*B)
     for i in expected-{bad}:
         oracle[i*B:(i+1)*B] = truth[i*B:(i+1)*B]
-    expect(gnu==oracle==image.getvalue(),"selected bytes differ")
+    for label,actual in (("adaptive",image.getvalue()),("ddrescue",gnu)):
+        if actual!=oracle:
+            print(label,len(actual),"mismatched LBAs",
+                  [i for i in range(N) if actual[i*B:(i+1)*B]!=oracle[i*B:(i+1)*B]][:12])
+            print([line for line in log.read_text().splitlines() if not line.startswith("#")][:14])
+            raise AssertionError("selected bytes differ")
     print("GNU ddrescue and adaptive matched: 4 selected, 3 recovered, 1 fault, outside unchanged")
 
 
