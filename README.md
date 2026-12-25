@@ -4,6 +4,42 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
+## Guided recovery · Windows app and agent workflow
+
+Choose the entry point that matches your evidence. The GUI never enumerates physical disks.
+
+| What you have | Action |
+|---|---|
+| Only an old recovery folder | Choose **기존 복구 폴더 검사** on the start screen. Use a stable local copy and a new private output folder outside it. Read summary.json and private.jsonl. A structure or decoding check cannot establish original identity. |
+| A raw image and its map | Open the project. Choose **사진과 문서**, **사진**, **문서** or **영상** and **유형 추가**. This adds extension matches in the current search to your selection. Review it with **선택 대조**. Extract eligible files immediately with **파일 추출**. |
+| Missing sectors and a second complete flat image | Choose **선택 복구**. Supply an IMG, RAW or DD donor from the same source and snapshot. Never use a partial or zero-filled donor. Confirm the pair and specify a new private patch location. |
+| A read-only Windows VHD | Use the same dialog with the attached VHD. No mounting or physical disk selection is performed. |
+
+A priority category goes first, followed by other selected files. Short requests come first within each category. Previously successful regions are skipped. Slow groups may be delayed. The lower strip shows maximum elapsed request time per tile in the current pass. This includes software overhead and is independent of coverage. Reverse order and category priority are mutually exclusive. Check the final status and file hashes after every pass.
+
+### Agent operation
+
+Use [mission.py](.agents/skills/media-recovery/scripts/mission.py) with absolute paths. The example is for a synthetic Linux workspace using GNU ddrescue. For the default flat reader omit the engine flag. Review inspects local project data and donor metadata. Run requires the same arguments plus the private token returned by review.
+
+~~~sh
+python -B .agents/skills/media-recovery/scripts/mission.py review /lab/base.img /lab/source.map --donor /lab/complete.img --job /lab/new-patch --engine gnu --category photos-documents --defer-held --hashes /lab/hashes.json --export /lab/export
+~~~
+
+Replace review with run and append the confirmation argument only after checking the pair and budget. Press Ctrl+C to request a checkpoint between reads. To resume, replace the job option with the patch option, repeat review and obtain a fresh token. For an offline export use the export action with the image, table, optional patch and a new export path. A nonzero run or export status can indicate unverified files. Check the summary. Keep every token and report private.
+
+Linux can use /usr/bin/ddrescue for bounded regular-file requests. The adapter uses an inherited read-only descriptor, a fresh private staging directory, a sector-sized GNU cluster and independent coverage checks. A range with any missing bytes stays pending for subdivision. The application owns checkpoints and patch integration. Spawning a process for each request costs time. Windows uses the native readers. The EXE does not include GNU ddrescue.
+
+### Build a standalone Windows app
+
+Build from the repository root in a disposable Windows Python environment. The CI job builds and tests the same launcher. The self-test uses only a synthetic temporary FAT16 project and generated JPEG and PDF documents. Keep optional decoders isolated from untrusted documents.
+
+~~~powershell
+python -m pip install --only-binary=:all: pyinstaller==6.22.3 Pillow pypdf olefile
+python -B -m PyInstaller --onefile --windowed --noupx --name MediaRecovery --paths .agents/skills/media-recovery/scripts --paths tools --paths tests tools/windows_bundle.py
+~~~
+
+The new executable is under dist. Its --self-test option returns exit code zero when verification succeeds. [Validation and limits](VALIDATION.md) include the QEMU USB and copy-loop trials.
+
 ## P4.2.1 · Resume checks and GNU ddrescue domains
 
 - A paused refinement keeps its split boundaries. New GUI patches bind to the base file metadata, geometry and map digest. Reopening a changed base stops the project. Old patches remain available for offline review, with no GUI extension of unbound checkpoints. The identity check does not hash the entire base image. Keep stable copies and use trusted file hashes when possible.
@@ -22,7 +58,7 @@ An AI agent skill for recovering data from hard drives and USB flash drives with
 
 ## P4.2 · Run a reviewed selection
 
-Open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk. Browsing and extracting available files work offline. For additional reads, the GUI requires 64-bit Windows, an already attached **read-only VHD or VHDX** corresponding to the offline image, permission to read it, and a separate writable NTFS destination. Only fixed VHDs were tested. The GUI cannot attach images or select a physical disk.
+Open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk. Browsing and extracting available files work offline. For the VHD option, the GUI requires 64-bit Windows, an already attached **read-only VHD or VHDX** corresponding to the offline image, permission to read it, and a separate writable NTFS destination. Only fixed VHDs were tested. The GUI cannot attach images or select a physical disk.
 
 1. Open the [raw image and map](#p40--open-a-recovery-project). Check files in the explorer or choose **이 파일 선택** on the map. Run **선택 대조** and review the proposed and held ranges. If no new read is proposed, you can still use **파일 추출** for eligible files.
 2. Choose **선택 복구** in the explorer or the map. Verify that the virtual disk belongs to the same source and point in time. Matching geometry cannot establish this on the first pass. Choose a new private patch folder outside the inputs. Confirm the pair and start. The default favors small groups. **뒤쪽부터 읽기** starts at high addresses instead.

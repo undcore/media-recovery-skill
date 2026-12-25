@@ -149,6 +149,22 @@ class Guided(unittest.TestCase):
         self.assertEqual(code,0,result)
         self.assertEqual(result["export"]["statuses"],{"image_verified":3})
 
+    def test_private_folder_audit(self):
+        import zipfile
+        from folder_check import audit
+        source = self.root/"folder"
+        source.mkdir()
+        (source/"empty").touch()
+        (source/"unknown").write_bytes(b"unknown")
+        archive = source/"good.zip"
+        with zipfile.ZipFile(archive,"x") as z:
+            z.writestr("data.txt",b"synthetic payload")
+        (source/"bad.zip").write_bytes(archive.read_bytes().replace(b"payload",b"corrupt"))
+        with self.assertRaisesRegex(Stop,"inside_input"):
+            audit(source,source/"out")
+        counts = audit(source,self.root/"audit")
+        self.assertEqual(dict(counts),dict(empty=1,unknown=1,passed=1,suspect=1))
+
     def test_only_photo(self):
         self.preview = self.project.preview(matches(self.data,"사진"))
         result = self.run_pass()

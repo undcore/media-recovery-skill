@@ -7,6 +7,7 @@
 !/.agents/skills/media-recovery/scripts/guided.py
 !/.agents/skills/media-recovery/scripts/mission.py
 !/tests/test_guided.py
+!/.agents/skills/media-recovery/scripts/folder_check.py
 !/tools/windows_bundle.py
 !/tools/benchmark.rs
 !/tools/compare_readers.py

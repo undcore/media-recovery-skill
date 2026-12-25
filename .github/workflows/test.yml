@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: "python -m pip install --no-cache-dir --only-binary=:all: pyinstaller==6.22.3"
+      - run: "python -m pip install --no-cache-dir --only-binary=:all: pyinstaller==6.22.3 Pillow pypdf olefile"
       - run: python -B -m PyInstaller --onefile --windowed --noupx --name MediaRecovery --paths .agents/skills/media-recovery/scripts --paths tools --paths tests tools/windows_bundle.py
       - name: Run EXE from an empty directory without Python on PATH
         shell: pwsh

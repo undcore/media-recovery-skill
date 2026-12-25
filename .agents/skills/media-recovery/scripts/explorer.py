@@ -213,6 +213,7 @@ class Explorer:
         top = frame(self.body,BG)
         top.pack(fill="x",pady=(0,10))
         label(top,"복구 프로젝트",23,INK,True).pack(side="left")
+        self.btn(top,"기존 복구 폴더 검사",self.check_folder,True).pack(side="right",padx=8)
         self.btn(top,"프로젝트 열기",self.choose_project).pack(side="right")
         if keep:
             self.btn(top,"새 프로젝트",self.form).pack(side="right",padx=8)
@@ -252,6 +253,23 @@ class Explorer:
             self.paths[key].set(value)
             if key=="patch":
                 self.paired.set(False)
+
+    def check_folder(self):
+        from folder_check import audit
+        source = filedialog.askdirectory(parent=self.root,title="안정된 로컬 복구 사본 폴더 선택")
+        if not source:
+            return
+        target = filedialog.asksaveasfilename(parent=self.root,initialfile="CopyReview",
+            title="사본 폴더 밖에 새 비공개 결과 폴더 지정",confirmoverwrite=False)
+        if not target:
+            return
+        def done(c):
+            self.say("폴더 검사 완료   ·   파일별 내역은 결과 폴더의 private.jsonl에 있습니다.")
+            messagebox.showinfo("사본 검사 결과",
+                f"형식 검사 통과 {c['passed']:,}개    손상 의심 {c['suspect']:,}개    빈 파일 {c['empty']:,}개\n"
+                f"미판정 {c['unknown']:,}개    건너뜀 {c['skipped']:,}건    접근 실패 {c['unavailable']:,}건\n\n"
+                "형식 검사만으로 원본 일치를 보장할 수 없습니다. 파일별 내역은 비공개로 보관하세요.",parent=self.root)
+        self.run("기존 사본의 파일 형식과 내부 검사값을 확인하는 중",lambda:audit(source,target),done)
 
     def choose_project(self):
         value = filedialog.askopenfilename(parent=self.root,title="비공개 프로젝트 열기",

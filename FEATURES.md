@@ -4,7 +4,7 @@ This checklist uses published feature descriptions. We ran the [Windows lab](too
 
 | Operator goal | Reference behavior | Media Recovery P4.2 | Remaining difference |
 |---|---|---|---|
-| Read data needed by selected files | [R-Studio runtime imaging](https://www.r-studio.com/Unformat_Help/runtime-imaging.html) saves data as it is accessed. | Review files on an offline image, then launch one approved pass for their missing sectors. | No background imaging during browsing. The GUI reads only pre-attached read-only Windows virtual disks. |
+| Read data needed by selected files | [R-Studio runtime imaging](https://www.r-studio.com/Unformat_Help/runtime-imaging.html) saves data as it is accessed. | Review files on an offline image, then launch one approved pass for their missing sectors. | No background imaging during browsing. The GUI supports stable flat donor images and pre-attached read-only Windows virtual disks. |
 | Get easy data first | [R-Studio multi-pass imaging](https://www.r-studio.com/Unformat_Help/multipass-imaging.html) revisits difficult areas in stages. | Start with small file groups, defer slow groups, then optionally narrow failed reads to a sector. | No automatic sweep of a physical disk. Existing failure and exclusion records remain held. |
 | Resume after interruption | [DMDE Copy Sectors](https://dmde.com/manual/copysectors.html) describes continuing from a log in Professional Edition. | Verify the saved patch and source identity, skip successful sectors and recalculate the remaining selection. | The patch uses this project's checkpoint format. No import of proprietary job logs. |
 | Change direction | [DMDE reverse copy](https://dmde.com/manual/copysectors.html) starts from the end. | Start with the highest address in the reviewed selection. Change direction between passes. Slow groups can still be deferred. | No manual jump beyond the reviewed selection or write to another raw device. |
@@ -19,4 +19,4 @@ This checklist uses published feature descriptions. We ran the [Windows lab](too
 
 ## Gaps to track
 
-Physical HDD and USB behavior, controller timeouts, power loss and hardware recovery rates remain unverified. The GUI supplies no SMART diagnostics, physical bad-sector repair, hardware reset or direct disk overwrite. Standalone deployment, more file systems and controller-specific behavior need separate work. [Validation](VALIDATION.md) records what the tests actually exercised.
+Physical HDD and USB behavior, controller timeouts, power loss and hardware recovery rates remain unverified. The GUI supplies no SMART diagnostics, physical bad-sector repair, hardware reset or direct disk overwrite. Signed distribution, more file systems and controller-specific behavior need separate work. [Validation](VALIDATION.md) records what the tests actually exercised.

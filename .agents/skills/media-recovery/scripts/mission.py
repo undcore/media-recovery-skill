@@ -74,7 +74,11 @@ def main():
     try:
         result = action(args)
         print(json.dumps(result))
-        return 0 if args.action=="review" or result.get("pass_complete",args.action=="export") else 1
+        if args.action=="review":
+            return 0
+        summary = result.get("export",result.get("review",result))
+        statuses = set(summary["statuses"])
+        return 0 if statuses<= {"image_verified","unrecorded_verified","saved_verified"} else 1
     except Exception as exc:
         print(json.dumps({"stopped":str(exc) if isinstance(exc,Stop) else "invalid_or_unavailable"}))
         return 2

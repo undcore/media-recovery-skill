@@ -20,6 +20,19 @@ def smoke():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
         inputs,src,data = fixture(folder)
+        from folder_check import audit
+        from PIL import Image
+        from pypdf import PdfWriter
+        import olefile
+        photos = folder/"photos"
+        photos.mkdir()
+        Image.new("RGB",(16,16),"red").save(photos/"example.jpg")
+        pdf = PdfWriter()
+        pdf.add_blank_page(width=72,height=72)
+        with (photos/"example.pdf").open("wb") as dest:
+            pdf.write(dest)
+        if dict(audit(photos,folder/"audit"))!={"passed":2}:
+            raise RuntimeError("bundled format readers")
         root = tk.Tk()
         root.withdraw()
         root.report_callback_exception = lambda *args:failures.append("tk")
