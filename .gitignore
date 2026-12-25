@@ -4,6 +4,12 @@
 !/.gitignore
 !/README.md
 !/AGENTS.md
+!/.agents/skills/media-recovery/scripts/guided.py
+!/.agents/skills/media-recovery/scripts/mission.py
+!/tests/test_guided.py
+!/tools/windows_bundle.py
+!/tools/benchmark.rs
+!/tools/compare_readers.py
 !/LESSONS.md
 !/review.cmd
 !/explorer.cmd

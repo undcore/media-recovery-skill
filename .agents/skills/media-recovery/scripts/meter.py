@@ -17,6 +17,7 @@ class Meter:
         self.total = spans.prefix[-1]
         guard(self.total>0,"no_matching_work")
         self.tiles = [0]*min(96,self.total//disk.unit)
+        self.latency = [0]*len(self.tiles)
         self.good = self.failed = self.errors = self.requests = self.saved = 0
         self.cpu, self.begin = thread_time(), perf_counter()
         self.publish()
@@ -34,16 +35,23 @@ class Meter:
                            errors=self.errors,requests=self.requests,saved=self.saved,
                            elapsed=now-self.begin,waiting=now if pos is not None else None,
                            lba=None if pos is None else pos//self.disk.unit,
-                           tiles=tuple(self.tiles),cost=dict(self.cost))
+                           tiles=tuple(self.tiles),latency=tuple(self.latency),cost=dict(self.cost))
 
     def read(self, fn, pos, n):
         self.requests += 1
         self.publish(pos)
+        started = perf_counter()
         cpu = thread_time()
         try:
             return self.call("read",fn,pos,n)
         finally:
             self.read_cpu += thread_time()-cpu
+            delay = perf_counter()-started
+            grade = 1+(delay>=.025)+(delay>=.1)+(delay>=1)
+            a = self.spans.before(pos)
+            count = len(self.latency)
+            for i in range(a*count//self.total,(a+n-1)*count//self.total+1):
+                self.latency[i] = max(self.latency[i],grade)
             self.publish()
 
     def mark(self, pos, n, status):

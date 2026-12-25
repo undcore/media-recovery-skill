@@ -176,7 +176,10 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
             if resume:
                 guard(os.path.samestat(os.fstat(image.fileno()), prior), "image_changed")
             else:
-                sparse(image, disk.size)
+                if os.name=="nt":
+                    sparse(image, disk.size)
+                else:
+                    image.truncate(disk.size)
             key = digest(encode([disk.key, identity(image), binding]))
 
             def save(rows, reason):

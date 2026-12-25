@@ -1,5 +1,7 @@
 """Tk owns all widgets. The worker only publishes the latest bounded snapshot."""
 from math import ceil
+import sys
+from guided import PROFILES
 from queue import Queue, Empty
 from threading import Event, Thread
 from time import perf_counter
@@ -10,9 +12,12 @@ from explorer import frame, label, button, size, worker, ERRORS, NAV, INK, WHITE
 from live import phase, recover
 from meter import Meter
 
-MESSAGES = dict(ERRORS, cancelled="시작 전 취소했습니다.", wrong_geometry="원본과 이미지 크기가 다릅니다.",
+MESSAGES = dict(ERRORS, same_image="기준 사본과 다른 완전한 원시 이미지를 선택하세요.",
+    gnu_required="Linux에서 GNU ddrescue와 일반 원시 이미지가 필요합니다.",
+    gnu_failed="GNU ddrescue가 중단됐습니다. 저장 위치와 입력을 확인하세요.",
+    conflicting_order="유형 우선과 역방향 중 하나만 선택하세요.", cancelled="시작 전 취소했습니다.", wrong_geometry="원본과 이미지 크기가 다릅니다.",
     storage_metadata_unavailable="읽기 전용으로 연결한 가상 디스크와 저장 위치를 확인하세요.",
-    vhd_path_required="로컬 VHD 또는 VHDX 파일을 선택하세요.",
+    vhd_path_required="로컬 IMG, RAW, DD 또는 가상 디스크를 지정하세요.",
     source_not_read_only="읽기 전용으로 연결된 가상 디스크만 지원합니다.",
     job_mismatch="기존 복제본의 원본 또는 저장 파일이 다릅니다. 중단했습니다.",
     wrong_patch="프로젝트의 추가 복제 폴더를 사용하세요.", stale_patch="진행표가 변경됐습니다.",
@@ -27,8 +32,8 @@ class LiveWindow:
         self.app = app
         self.win = w = tk.Toplevel(app.root)
         w.title("Media Recovery   ·   선택 복구")
-        w.geometry("850x650")
-        w.minsize(780,630)
+        w.geometry("880x742")
+        w.minsize(820,715)
         w.configure(bg=BG)
         w.transient(app.root)
         w.protocol("WM_DELETE_WINDOW",self.close)
@@ -38,12 +43,14 @@ class LiveWindow:
         self.budget = tk.StringVar(value="60")
         self.approved = tk.BooleanVar()
         self.reverse = tk.BooleanVar()
+        self.priority = tk.StringVar(value="작은 파일 우선")
+        self.gnu = tk.BooleanVar()
         self.result = None
         self.controls = []
         head = frame(w,NAV,padx=22,pady=14)
         head.pack(fill="x")
         label(head,"선택 복구",20,WHITE,True).pack(side="left")
-        label(head,"Windows   /   읽기 전용 VHD · VHDX",13,"#81ebcf",True).pack(side="right")
+        label(head,"읽기 전용   /   IMG · RAW · DD · VHD · VHDX",13,"#81ebcf",True).pack(side="right")
         body = frame(w,BG,padx=20,pady=12)
         body.pack(fill="both",expand=True)
         self.summary = label(body,"",15,INK,True)
@@ -51,7 +58,7 @@ class LiveWindow:
         inputs = frame(body,padx=14,pady=10)
         inputs.pack(fill="x")
         inputs.columnconfigure(1,weight=1)
-        for i,(name,var,cmd) in enumerate((("가상 디스크",self.source,self.browse),
+        for i,(name,var,cmd) in enumerate((("추가 원본",self.source,self.browse),
                                             ("추가 복제 폴더",self.job,self.destination))):
             label(inputs,name,13,MUTED).grid(row=i,column=0,sticky="w")
             entry = ttk.Entry(inputs,textvariable=var,show="•" if app.mask.get() else "")
@@ -64,12 +71,21 @@ class LiveWindow:
         limit.grid(row=2,column=1,sticky="w",padx=10,pady=3)
         label(inputs,"현재 요청이 끝난 뒤 정지합니다.  1 ~ 86,400초",12,MUTED).grid(row=2,column=1,sticky="e")
         confirm = ttk.Checkbutton(inputs,variable=self.approved,
-            text="같은 원본의 읽기 전용 가상 디스크와 별도 NTFS 저장 위치를 확인했습니다.")
+            text="같은 시점의 완전한 이미지 또는 읽기 전용 VHD와 별도 저장 위치를 확인했습니다.")
         confirm.grid(row=3,columnspan=3,sticky="w",pady=(7,1))
         reverse = ttk.Checkbutton(inputs,text="뒤쪽부터 읽기",variable=self.reverse)
         reverse.grid(row=3,column=2,sticky="e")
         self.controls.extend([limit,confirm,reverse])
-        for var in (self.source,self.job,self.budget,self.reverse):
+        label(inputs,"읽기 순서",13,MUTED).grid(row=4,column=0,sticky="w")
+        order = ttk.Combobox(inputs,textvariable=self.priority,state="readonly",
+                             values=["작은 파일 우선",*PROFILES],width=16)
+        order.grid(row=4,column=1,sticky="w",padx=10,pady=4)
+        self.controls.append(order)
+        if sys.platform.startswith("linux"):
+            gnu = ttk.Checkbutton(inputs,text="GNU ddrescue 사용",variable=self.gnu)
+            gnu.grid(row=4,column=1,sticky="e")
+            self.controls.append(gnu)
+        for var in (self.source,self.job,self.budget,self.reverse,self.priority,self.gnu):
             var.trace_add("write",lambda *_:self.approved.set(False))
         card = frame(body,padx=16,pady=12)
         card.pack(fill="x",pady=10)
@@ -81,6 +97,9 @@ class LiveWindow:
         self.strip.pack(fill="x",pady=3)
         label(card,"선택 구간 주소순   ·   회색 대기    초록 확보    주황 재검토    빨강 실패    /    혼합 칸은 오류 우선",
               12,MUTED).pack(fill="x")
+        self.speed = tk.Canvas(card,bg=WHITE,highlightthickness=0,height=12)
+        self.speed.pack(fill="x")
+        label(card,"요청 응답 시간   ·   회색 대기    파랑 25ms 미만    청록 100ms 미만    주황 1초 미만    빨강 1초 이상",12,MUTED).pack(fill="x")
         self.stats = label(card,"",14,INK,True)
         self.stats.pack(fill="x",pady=(9,2))
         self.detail = label(card,"",13,MUTED)
@@ -97,12 +116,12 @@ class LiveWindow:
         self.pause_button.pack(side="right",padx=8)
         self.note = label(body,"",13,INK,True,wraplength=730,justify="left")
         self.note.pack(fill="x")
-        self.note.configure(text="사전에 읽기 전용으로 연결한 가상 디스크만 지원합니다. 보류 구간은 읽지 않습니다.")
+        self.note.configure(text="누락이 있는 원시 이미지는 추가 원본으로 쓰지 마세요. 읽기 순서는 선택한 파일에만 적용됩니다.")
         self.ready()
         w.grab_set()
 
     def browse(self):
-        path = filedialog.askopenfilename(parent=self.win,filetypes=[("가상 디스크","*.vhd *.vhdx")])
+        path = filedialog.askopenfilename(parent=self.win,filetypes=[("원시 이미지 또는 가상 디스크","*.img *.raw *.dd *.vhd *.vhdx")])
         if path:
             self.source.set(path)
 
@@ -153,12 +172,15 @@ class LiveWindow:
         self.queue = Queue()
         self.frames = self.ui_seconds = 0
         args = (self.app.current,self.app.preview,self.source.get(),self.job.get(),
-                int(seconds),self.approved.get(),self.pause,self.meter,self.reverse.get())
+                int(seconds),self.approved.get(),self.pause,self.meter,self.reverse.get(),
+                self.priority.get() if self.priority.get() in PROFILES else None,
+                "gnu" if self.gnu.get() else "auto")
         for widget in self.controls+[self.start_button,self.close_button]:
             widget.state(["disabled"])
         self.start_button.configure(text="복구 중")
         self.pause_button.state(["!disabled"])
         self.bar["value"] = 0
+        self.speed.delete("all")
         self.strip.delete("all")
         for widget in (self.stats,self.detail,self.times):
             widget.configure(text="")
@@ -236,6 +258,10 @@ class LiveWindow:
         for i,state in enumerate(s["tiles"]):
             self.strip.create_rectangle(i*dx,1,(i+1)*dx-1,18,outline="",
                                         fill=("#d5e1e9","#008776","#e6962c","#c94444")[state])
+        self.speed.delete("all")
+        for i,state in enumerate(s["latency"]):
+            self.speed.create_rectangle(i*dx,0,(i+1)*dx-1,11,outline="",
+                                        fill=("#d5e1e9","#4180bc","#008776","#e6962c","#c94444")[state])
         self.ui_seconds += perf_counter()-start
 
     def close(self):

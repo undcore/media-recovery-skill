@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from device import Stop
+from guided import PROFILES, matches
 from project import Project, DIRS, READY, SAVED, load, visible
 from review import LABELS
 
@@ -106,7 +107,7 @@ class Explorer:
             icon.create_rectangle(1+i*8,30-h,6+i*8,30,fill="#5ae0be",outline="")
         label(head,"Media Recovery",20,WHITE,True).pack(side="left")
         label(head,"  /  오프라인 탐색기",14,"#acc5d5").pack(side="left")
-        label(head,"●  오프라인 분석    ·    선택 복구는 가상 디스크 전용",13,"#81ebcf",True).pack(side="right",padx=24)
+        label(head,"●  오프라인   ·   이미지 및 가상 디스크",13,"#81ebcf",True).pack(side="right",padx=24)
         foot = frame(root,WHITE,height=38)
         foot.pack(side="bottom",fill="x")
         foot.pack_propagate(False)
@@ -331,6 +332,9 @@ class Explorer:
         self.query.trace_add("write",self.debounce)
         self.combo(tools,self.mode,FILTERS,14).pack(side="left",padx=8)
         self.mode.trace_add("write",lambda *_:self.refresh())
+        self.profile = tk.StringVar(value="사진과 문서")
+        self.combo(tools,self.profile,PROFILES,11).pack(side="left",padx=(0,4))
+        self.btn(tools,"유형 추가",self.add_type).pack(side="left",padx=(0,8))
         self.add_button = self.btn(tools,"검색 결과 선택",self.select_visible)
         self.add_button.pack(side="left")
         self.btn(tools,"선택 해제",lambda:self.change(set())).pack(side="left",padx=(6,0))
@@ -567,6 +571,12 @@ class Explorer:
             n = self.display[iid]
             if self.rows[n]["status"]!="ambiguous":
                 self.change(self.selected ^ {n},iid)
+
+    def add_type(self):
+        self.refresh()
+        found = matches(self.matches,self.profile.get())
+        self.change(self.selected|{n for n in found if self.rows[n]["status"]!="ambiguous"})
+        self.say(f"현재 검색 범위에서 확장자로 {len(found):,}개를 찾았습니다. 선택 대조 후 범위를 확인하세요.")
 
     def select_visible(self):
         self.refresh()
