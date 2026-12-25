@@ -4,6 +4,11 @@
 !/.gitignore
 !/README.md
 !/AGENTS.md
+!/HARDWARE.md
+!/.agents/skills/media-recovery/scripts/physical.py
+!/tests/test_physical.py
+!/tools/setup_ddrescue.ps1
+!/tools/windows_physical.py
 !/.agents/skills/media-recovery/scripts/guided.py
 !/.agents/skills/media-recovery/scripts/mission.py
 !/tests/test_guided.py

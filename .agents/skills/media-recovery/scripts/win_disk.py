@@ -141,7 +141,7 @@ class WindowsDisk:
                    MR_DEST=self.job.drive[0])
         ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", PROBE],
-                                env=env, capture_output=True, timeout=45)
+                                env=env, capture_output=True, timeout=45,creationflags=subprocess.CREATE_NO_WINDOW)
         guard(result.returncode == 0, "storage_metadata_unavailable")
         meta = json.loads(result.stdout.decode("utf-8-sig"))
         policy(meta, self.vhd is not None)

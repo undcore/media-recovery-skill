@@ -266,7 +266,7 @@ def append(done, pos, size, state, checksum="-"):
         done.append((pos, size, state, checksum))
 
 
-def copy(disk, image, parts, save, space, stopped, *, refine=False, pause_after=None):
+def copy(disk, image, parts, save, space, stopped, *, refine=False, pause_after=None, meter=None):
     """One bounded sweep or one opt-in subdivision pass. No automatic reconnect."""
     work = deque(parts)
     done = []
@@ -298,7 +298,7 @@ def copy(disk, image, parts, save, space, stopped, *, refine=False, pause_after=
         attempts += 1
         before = time.monotonic()
         try:
-            data = disk.read(pos, n)
+            data = meter.read(disk.read,pos,n) if meter else disk.read(pos,n)
             guard(len(data) == n, "short_read")
         except Stop as exc:
             reason = str(exc)
@@ -308,6 +308,8 @@ def copy(disk, image, parts, save, space, stopped, *, refine=False, pause_after=
                 reason = "source_unavailable"
                 break
             errors += 1
+            if meter:
+                meter.errors = errors
             streak += 1
             flush()
             if streak >= 16 or errors >= 128 or time.monotonic()-before >= 10:
@@ -320,13 +322,21 @@ def copy(disk, image, parts, save, space, stopped, *, refine=False, pause_after=
                 work.appendleft((pos, half, state, "-"))
                 continue
             append(done, pos, n, "-" if refine else "*")
+            if meter:
+                meter.mark(pos,n,done[-1][2])
         else:
             streak = 0
+            started = time.perf_counter()
             image.seek(pos)
             guard(image.write(data) == n, "short_write")
             if hasher is None:
                 start, written, hasher = pos, 0, hashlib.sha256()
-            hasher.update(data)
+            if meter:
+                meter.cost["write"] += time.perf_counter()-started
+                meter.call("hash",hasher.update,data)
+                meter.mark(pos,n,"+")
+            else:
+                hasher.update(data)
             written += n
         work.popleft()
         if n < size:

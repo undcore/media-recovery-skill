@@ -3,6 +3,21 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  windows-physical:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B -X utf8 -u tools/windows_physical.py gui
+      - run: ./tools/setup_ddrescue.ps1
+      - run: python -B -X utf8 -u tools/windows_physical.py bench
+      - if: always()
+        run: ./tools/setup_ddrescue.ps1 -Cleanup
   test:
     strategy:
       matrix:

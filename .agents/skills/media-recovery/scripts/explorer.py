@@ -213,6 +213,7 @@ class Explorer:
         top = frame(self.body,BG)
         top.pack(fill="x",pady=(0,10))
         label(top,"복구 프로젝트",23,INK,True).pack(side="left")
+        self.btn(top,"HDD · USB 원본 복제",self.direct,True).pack(side="right")
         self.btn(top,"기존 복구 폴더 검사",self.check_folder,True).pack(side="right",padx=8)
         self.btn(top,"프로젝트 열기",self.choose_project).pack(side="right")
         if keep:
@@ -253,6 +254,10 @@ class Explorer:
             self.paths[key].set(value)
             if key=="patch":
                 self.paired.set(False)
+
+    def direct(self):
+        from physical import ImagingWindow
+        self.imaging = ImagingWindow(self)
 
     def check_folder(self):
         from folder_check import audit

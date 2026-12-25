@@ -139,7 +139,7 @@ def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, 
             base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False,
             meter=None, expected_map=None, reverse=False, base_id=None):
     guard(not reverse or adaptive,"reverse_requires_adaptive")
-    guard(not meter or (adaptive and base is None and avoid is None), "meter_requires_selection")
+    guard(not meter or (base is None and avoid is None), "meter_requires_selection")
     guard(safe and token == disk.token, "review_required")
     guard(0 < seconds <= 86400, "invalid_budget")
     guard(not refine or resume, "resume_required")
@@ -250,7 +250,14 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 if meter:
                     result["timing"] = meter.finish()
             else:
-                result = device.copy(reader, image, parts, save, free, expired, refine=refine)
+                if meter:
+                    target = "*" if refine else "?"
+                    pending = Spans((p,p+n) for p,n,state,_ in parts if state==target)
+                    guard(pending.prefix[-1],"no_matching_work")
+                    meter.start(disk,pending)
+                result = device.copy(reader, image, parts, save, free, expired, refine=refine,meter=meter)
+                if meter:
+                    result["timing"] = meter.finish()
             gained = result["finished_bytes"] - sum(n for _, n, s, _ in rows if s == "+")
             result.update(requested_bytes=wanted.prefix[-1], selected_bytes=selected.prefix[-1],
                           avoided_bytes=wanted.prefix[-1]-selected.prefix[-1],
