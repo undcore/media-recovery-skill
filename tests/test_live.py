@@ -225,9 +225,20 @@ class LiveTests(unittest.TestCase):
         out = self.folder/"snapshot"
         self.project.save(out,self.names,self.preview)
         doc = json.loads((out/"project.json").read_bytes())
-        self.table.write_text(self.table.read_text()+"# altered\\n")
+        self.table.write_text(self.table.read_text()+"# altered\n")
         with self.assertRaisesRegex(Stop,"base_mismatch"):
             Project(doc["inputs"],baseline=doc)
+
+    def test_cpu_only_callback_is_not_device_wait(self):
+        from types import SimpleNamespace
+        from windows import Spans
+        m = Meter()
+        m.start(SimpleNamespace(unit=512),Spans([(0,512)]))
+        with patch("meter.thread_time",side_effect=[5.0,5.1]):
+            m.read(lambda p,n:sum(range(n)),0,512)
+        timing = m.finish()
+        self.assertAlmostEqual(timing["read_cpu"],0.1)
+        self.assertEqual(timing["native"],0)
 
     def test_wall_accounting(self):
         result = self.run_pass()

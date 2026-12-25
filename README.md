@@ -4,6 +4,14 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
+## P4.2.1 · Resume checks and GNU ddrescue domains
+
+- A paused refinement keeps its split boundaries. New GUI patches bind to the base file metadata, geometry and map digest. Reopening a changed base stops the project. Old patches remain available for offline review, with no GUI extension of unbound checkpoints. The identity check does not hash the entire base image. Keep stable copies and use trusted file hashes when possible.
+- Files covered by a map without a trusted hash remain unverified. The share report requests review for these files. Silent changes can still be exported. A completed read pass alone says nothing about file integrity.
+- **보류 구간 있는 파일 전체 미루기** or `history.py --complete-only` defers a whole file when any gap is held. Use it to prioritize potentially completable files. Leave it off when partial data matters. Neither mode guarantees a complete file.
+- Saving a reviewed project with pending work produces a private `domain-sweep.map` or `domain-refine.map` for the next phase. In [GNU ddrescue](https://manpages.debian.org/trixie/gddrescue/ddrescue.1.en.html) use it only as the `-m` domain with matching geometry and independent new output and progress paths. Plus signs mark requested bytes. Never substitute this file for a progress map. GNU output is separate from the Windows patch format.
+- The [failure log](LESSONS.md) records counterexamples and regression checks. Run the independent reference on a disposable Linux runner with GNU ddrescue and mtools installed using `python3 -B tools/recovery_lab.py --gnu`. The lab creates only synthetic files.
+
 **P4.2 runs selected recovery from a read-only Windows virtual disk.** Review missing ranges, watch each pass, pause, reopen the project and extract eligible files. Device readers remain experimental. All device tests use synthetic media.
 
 ## When a drive starts failing

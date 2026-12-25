@@ -173,6 +173,24 @@ def selected_reference(folder, source, truth):
     subprocess.run(["ddrescue","--quiet","-c1","-i0","-o0","--test-mode="+str(mask),"-m",str(domain),
                     "--extend-outfile="+str(N*B),str(source),str(out),str(log)],check=True,timeout=40)
     gnu = out.read_bytes()
+    # Confirm successful coverage independently, even if a valid sector is all zeros.
+    copied = set()
+    for line in log.read_text().splitlines():
+        fields = line.partition("#")[0].split()
+        if len(fields)==3 and fields[2]=="+":
+            p,n = (int(x,0) for x in fields[:2])
+            expect(p%B==n%B==0,"unaligned GNU map")
+            copied.update(range(p//B,(p+n)//B))
+    expect(copied==expected-{bad},"GNU progress mismatch")
+    # Diagnostic only. Retain the original unpinned settings as a separate observation.
+    alt = folder/"default.img"
+    subprocess.run(["ddrescue","--quiet","--test-mode="+str(mask),"-m",str(domain),
+                    "--extend-outfile="+str(N*B),str(source),str(alt),str(folder/"default.map")],
+                   check=True,timeout=40)
+    other = alt.read_bytes()
+    print("Default geometry diagnostic: length",len(other),"expected",len(gnu),
+          "prefix equal",other==gnu[:len(other)],"selected sectors matching",
+          sum(other[i*B:(i+1)*B]==gnu[i*B:(i+1)*B] for i in expected))
     wanted = range_groups(review.plan["plan"]["sweep"],N*B,B)
     def read(p,n):
         expect(set(range(p//B,(p+n)//B))<=expected,"off domain")
