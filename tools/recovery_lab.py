@@ -134,6 +134,64 @@ def reference(folder, source, truth, files):
     return inspect(truth, files, out, progress, PERMANENT)
 
 
+def selected_reference(folder, source, truth):
+    from project import Project
+    from windows import range_groups, Spans, plan as split_plan
+    import adaptive, io, errno
+    from types import SimpleNamespace
+    # One held photo sector, one additional photo gap and a fragmented binary.
+    table = folder/"trial.map"
+    gaps = [8192,8193,16384,16385,24000,24001]
+    previous = bytearray(truth)
+    cursor = 0
+    with table.open("w") as f:
+        f.write("0 ? 1\n")
+        for p in gaps:
+            if p>cursor:
+                f.write(f"{cursor*B} {(p-cursor)*B} +\n")
+            f.write(f"{p*B} {B} {'-' if p==8192 else '?'}\n")
+            previous[p*B:(p+1)*B] = bytes(B)
+            cursor = p+1
+        f.write(f"{cursor*B} {(N-cursor)*B} +\n")
+    base = folder/"base.img"
+    base.write_bytes(previous)
+    project = Project(dict(image=str(base),table=str(table)))
+    names = ["PHOTO.BMP","SPLIT.BIN"]
+    review = project.preview(names,True)
+    expect(project.preview(names).report["summary"]["sweep_bytes"]==5*B,"ordinary scope")
+    plan = folder/"plan"
+    project.save(plan,names,review)
+    domain = plan/"domain-sweep.map"
+    expected = set(gaps[2:])
+    expect({i for i,b in enumerate(mask_from_map(domain)) if b}==expected,"domain")
+    bad = 24000
+    mask = folder/"bad.map"
+    mask.write_text(f"0 + 1\n0 {bad*B} +\n{bad*B} {B} -\n{(bad+1)*B} {(N-bad-1)*B} +\n")
+    out,log = folder/"selected.img",folder/"selected.map"
+    subprocess.run(["ddrescue","--quiet","--test-mode="+str(mask),"-m",str(domain),
+                    "--extend-outfile="+str(N*B),str(source),str(out),str(log)],check=True,timeout=40)
+    gnu = out.read_bytes()
+    wanted = range_groups(review.plan["plan"]["sweep"],N*B,B)
+    def read(p,n):
+        expect(set(range(p//B,(p+n)//B))<=expected,"off domain")
+        if p<=bad*B<p+n:
+            raise OSError(errno.EIO,"fault")
+        return truth[p:p+n]
+    disk = SimpleNamespace(size=N*B,unit=B,read=read)
+    image = io.BytesIO(bytes(N*B))
+    rows,_ = split_plan([(0,N*B,"?","-")],wanted,Spans([]),Spans([]))
+    def save(result,reason):
+        rows[:] = result
+    for refine in [False,True]:
+        adaptive.copy(disk,image,rows,save,lambda:1<<30,lambda:False,
+                      refine=refine,groups=wanted.groups)
+    oracle = bytearray(N*B)
+    for i in expected-{bad}:
+        oracle[i*B:(i+1)*B] = truth[i*B:(i+1)*B]
+    expect(gnu==oracle==image.getvalue(),"selected bytes differ")
+    print("GNU ddrescue and adaptive matched: 4 selected, 3 recovered, 1 fault, outside unchanged")
+
+
 def benchmark(folder, gnu=False):
     source = folder / "source.img"
     truth, files = make_volume(source)
@@ -163,6 +221,7 @@ def benchmark(folder, gnu=False):
             filename = name[:8].decode().rstrip() + "." + name[8:].decode()
             extracted = subprocess.check_output(["mtype", "-i", str(source), "::"+filename], timeout=30)
             expect(extracted == expected, "FAT payload differs from expected bytes")
+        selected_reference(folder,source,truth)
         results["gnu-permanent"] = reference(folder, source, truth, files)
         expect(results["gnu-permanent"]["available_missed"] == 0, "GNU baseline incomplete")
         expect(mask_from_map(folder / "gnu.map") == mask_from_map(folder / "mixed/progress.map"),

@@ -137,7 +137,7 @@ def publish_map(path, data):
 
 def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, refine=False,
             base=None, legacy_map=None, accept=False, stopped=lambda: False, adaptive=False,
-            meter=None, expected_map=None, reverse=False):
+            meter=None, expected_map=None, reverse=False, base_id=None):
     guard(not reverse or adaptive,"reverse_requires_adaptive")
     guard(not meter or (adaptive and base is None and avoid is None), "meter_requires_selection")
     guard(safe and token == disk.token, "review_required")
@@ -155,11 +155,11 @@ def execute(disk, token, safe, *, wanted, avoid=None, seconds=60, resume=False, 
         if stream:
             binding = [identity(stream, source=True), digest(encode(data))]
         return acquire(disk, wanted, avoid or Spans([]), seconds, resume, refine, old,
-                       stream, binding, stopped, adaptive, meter, expected_map, reverse)
+                       stream, binding, stopped, adaptive, meter, expected_map, reverse, base_id)
 
 
 def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, stopped, adaptive,
-            meter=None, expected_map=None, reverse=False):
+            meter=None, expected_map=None, reverse=False, base_id=None):
     out, path = disk.job / "recovered.img", disk.job / "progress.map"
     version = "windows-v1-legacy" if binding else "windows-v1"
     free = lambda: shutil.disk_usage(disk.job.parent).free
@@ -187,6 +187,8 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 if provisional and reason == "finished":
                     reason = "provisional"
                 note = f"{reason} provisional_bytes={provisional}"
+                if base_id:
+                    note += " base="+base_id
                 if meter and reason != "created":
                     data = meter.call("map",device.checkpoint,key,rows,note,version)
                     publish(path,image,data,meter)
@@ -198,6 +200,10 @@ def acquire(disk, wanted, avoid, seconds, resume, refine, old, stream, binding, 
                 with path.open("rb") as f:
                     raw = f.read(RESERVE)
                     guard(expected_map is None or digest(raw)==expected_map,"stale_patch")
+                    if base_id or b" base=" in raw.partition(b"\n")[0]:
+                        guard(base_id,"bound_patch_requires_project")
+                        guard(("base="+base_id).encode() in raw.split(b"\n",1)[0].split(),
+                              "base_mismatch")
                     rows = device.restore(raw, image, key, disk, version)
             else:
                 rows = [(0, disk.size, "?", "-")]

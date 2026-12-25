@@ -3,6 +3,8 @@
 !*/
 !/.gitignore
 !/README.md
+!/AGENTS.md
+!/LESSONS.md
 !/review.cmd
 !/explorer.cmd
 !/.agents/skills/media-recovery/scripts/project.py

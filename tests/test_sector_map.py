@@ -125,4 +125,4 @@ class Links(unittest.TestCase):
             self.assertEqual(plan_spans(preview).edges,[p,p+512])
             project.save(Path(tmp)/"private",preview.names,preview)
             self.assertEqual(sorted(x.name for x in (Path(tmp)/"private").iterdir()),
-                             ["project.json","report.json","resume.json","share.json","wanted.json"])
+                             ["domain-sweep.map","project.json","report.json","resume.json","share.json","wanted.json"])

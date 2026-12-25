@@ -170,6 +170,65 @@ class LiveTests(unittest.TestCase):
         self.assertTrue(self.run_pass()["pass_complete"])
         self.assertEqual(self.calls,[(24000*512,1024),(16384*512,1024)])
 
+    def test_pause_after_first_failed_subdivision(self):
+        def read(p,n):
+            if p==24000*512:
+                self.pause.set()
+                raise win_error(23)
+            return self.raw[p:p+n]
+        self.io = read
+        self.run_pass()
+        self.pause.clear()
+        self.assertEqual(self.run_pass()["status"],"paused")
+        self.pause.clear()
+        self.calls.clear()
+        self.run_pass()
+        self.assertEqual(self.calls,[(24000*512,512)])
+        self.pause.clear()
+        self.assertEqual(self.run_pass()["new_source_bytes"],512)
+
+    def test_changed_base_cannot_reuse_patch(self):
+        self.run_pass()
+        alternate = self.folder/"alternate.img"
+        alternate.write_bytes(self.raw)
+        with self.assertRaisesRegex(Stop,"base_mismatch"):
+            Project(dict(image=str(alternate),table=str(self.table),patch=str(self.job)),paired=True)
+
+    def test_hashless_silent_error_requires_review(self):
+        self.io = lambda p,n:bytes([self.raw[p]^1])+self.raw[p+1:p+n]
+        self.run_pass()
+        self.assertTrue(self.preview.share["needs_review"])
+        self.assertFalse(self.preview.share["trusted_matches"])
+
+    def test_domain_is_not_progress(self):
+        out = self.folder/"local"
+        self.project.save(out,self.names,self.preview)
+        with self.assertRaisesRegex(Stop,"domain_is_not_progress"):
+            Project(dict(image=str(self.image),table=str(out/"domain-sweep.map")))
+
+    def test_resume_after_budget_expires(self):
+        import time
+        def read(p,n):
+            if p==24000*512:
+                if n>512:
+                    time.sleep(1.05)
+                raise win_error(23)
+            return self.raw[p:p+n]
+        self.io = read
+        self.run_pass()
+        self.assertEqual(self.run_pass(seconds=1)["status"],"paused")
+        self.calls.clear()
+        self.assertEqual(self.run_pass(seconds=1)["new_source_bytes"],512)
+        self.assertEqual(self.calls,[(24000*512,512),(24001*512,512)])
+
+    def test_saved_project_rejects_modified_base(self):
+        out = self.folder/"snapshot"
+        self.project.save(out,self.names,self.preview)
+        doc = json.loads((out/"project.json").read_bytes())
+        self.table.write_text(self.table.read_text()+"# altered\\n")
+        with self.assertRaisesRegex(Stop,"base_mismatch"):
+            Project(doc["inputs"],baseline=doc)
+
     def test_wall_accounting(self):
         result = self.run_pass()
         timing = result["timing"]

@@ -20,11 +20,14 @@ FIELDS = [("image","원시 이미지"),("table","진행표  ·  MAP / JSON"),
           ("copy_log","복제 로그")]
 FILTERS = {"전체 상태":"all","누락 있음":"missing","이미지 확보":"ready","기존 사본 일치":"saved",
            "추가 읽기":"read","확인 필요":"review","보류":"held","선택한 파일":"selected"}
-STATUS = {**LABELS, "covered":"진행표상 확보", "incomplete":"누락 있음",
+STATUS = {**LABELS, "covered":"확보·원본 미검증", "incomplete":"누락 있음",
           "saved_matches_image":"사본과 일치","saved_verified":"기존 사본 검증",
           "image_verified":"이미지 검증","unrecorded_verified":"기록 밖 검증",
-          "map_covered":"진행표상 확보","pending":"추가 읽기","refine":"정밀 읽기"}
-ERRORS = {"check_pair":"같은 원본에서 만든 추가 복제본인지 확인하세요.",
+          "map_covered":"확보·원본 미검증","pending":"추가 읽기","refine":"정밀 읽기"}
+ERRORS = {"domain_is_not_progress":"ddrescue 읽기 범위표입니다. 실제 진행표를 선택하세요.",
+          "base_mismatch":"기준 이미지나 진행표가 변경됐습니다. 기존 프로젝트와 패치 사용을 중단했습니다.",
+          "unbound_patch":"기준 정보가 없는 이전 패치입니다. 오프라인 대조만 가능합니다.",
+          "check_pair":"같은 원본에서 만든 추가 복제본인지 확인하세요.",
           "changed_project":"입력이 바뀌었습니다. 자료를 다시 불러오세요.",
           "stale_review":"기존 사본이 변경됐습니다. 다시 대조하세요.",
           "inside_input":"입력 폴더 밖에 저장하세요.","existing_output":"새 폴더 이름을 지정하세요.",
@@ -91,6 +94,7 @@ class Explorer:
         self.queue = Queue()
         self.current = None
         self.mask = tk.BooleanVar()
+        self.complete_only = tk.BooleanVar()
         self.note = tk.StringVar()
         self.style()
         head = frame(root,NAV,height=61)
@@ -198,6 +202,7 @@ class Explorer:
         self.restore = sorted(self.selected) if keep else []
         if not keep:
             self.baseline = None
+            self.complete_only.set(False)
             self.paths = {k:tk.StringVar() for k,_ in FIELDS}
             for key in ("image","table","patch"):
                 self.paths[key].trace_add("write",lambda *_:self.paired.set(False))
@@ -262,6 +267,7 @@ class Explorer:
             self.paired.set(False)
             self.restore = doc["selection"]
             self.baseline = doc
+            self.complete_only.set(doc.get("complete_only") is True)
             self.say(f"선택 {len(self.restore):,}개를 불러왔습니다. 입력 경로를 확인한 뒤 목록을 여세요.")
         self.run("프로젝트 확인 중",lambda:load(path),fill)
 
@@ -277,7 +283,7 @@ class Explorer:
         unit = int(self.unit.get())
         paired = self.paired.get()
         self.run("이미지에서 폴더와 누락 구간을 읽는 중",
-                 lambda:Project(paths,unit,int(offset) if offset else None,paired),self.show)
+                 lambda:Project(paths,unit,int(offset) if offset else None,paired,self.baseline),self.show)
 
     def show(self, project):
         self.reset()
@@ -300,6 +306,10 @@ class Explorer:
         privacy = ttk.Checkbutton(top,text="이름 숨김",variable=self.mask,command=self.redact)
         privacy.pack(side="right")
         self.controls.append(privacy)
+        policy = ttk.Checkbutton(top,text="보류 구간 있는 파일 전체 미루기",
+                                 variable=self.complete_only,command=lambda:self.change(self.selected))
+        policy.pack(side="right",padx=6)
+        self.controls.append(policy)
         self.map_button = self.btn(top,"디스크 지도",self.open_map,True)
         self.map_button.pack(side="right",padx=12)
         self.metrics = []
@@ -605,7 +615,8 @@ class Explorer:
         project = self.current
         self.preview = None
         self.update_metrics()
-        self.run("사본과 진행표를 대조하는 중",lambda:project.preview(names),self.reviewed)
+        complete_only = self.complete_only.get()
+        self.run("사본과 진행표를 대조하는 중",lambda:project.preview(names,complete_only),self.reviewed)
 
     def reviewed(self, preview):
         self.preview = preview
@@ -651,7 +662,7 @@ class Explorer:
         def done(summary):
             counts = summary["statuses"]
             count = sum(counts.get(k,0) for k in READY)
-            self.say(f"번호별 추출 {count:,}개   ·   충돌 {counts.get('export_conflict',0):,}개"
+            self.say(f"번호별 추출 {count:,}개   ·   원본 미검증 {counts.get('map_covered',0):,}개   ·   충돌 {counts.get('export_conflict',0):,}개"
                      "   ·   결과 폴더에서 비공개 report.json을 확인하세요.")
         self.run("선택한 파일 중 추출 가능한 사본을 새 폴더에 저장 중",
                  lambda:project.export(target,preview),done)

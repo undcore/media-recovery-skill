@@ -178,6 +178,23 @@ def route(gaps, unit, blocked, refine):
     return result
 
 
+def write_domain(folder, envelope):
+    """Private domain for GNU ddrescue -m. Never use this as an acquisition map."""
+    plan = envelope["plan"]
+    phase = "sweep" if plan["sweep"] else "refine"
+    wanted = range_groups(plan[phase],plan["size"],plan["unit"])
+    with (folder/("domain-"+phase+".map")).open("x",encoding="ascii",newline="\n") as f:
+        f.write("# GNU ddrescue domain only (-m), never a progress map\n0 ? 1\n")
+        end = 0
+        for a,b in files.intervals(wanted):
+            if a>end:
+                f.write(f"{end} {a-end} ?\n")
+            f.write(f"{a} {b-a} +\n")
+            end = b
+        if end<plan["size"]:
+            f.write(f"{end} {plan['size']-end} ?\n")
+
+
 def reviewed_ranges(path, disk, resume, refine):
     return validated_ranges(read_json(path), disk, resume, refine)
 
@@ -197,7 +214,7 @@ def validated_ranges(envelope, disk, resume, refine):
 
 def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, copies=None,
             prior=None, extraction_log=None, copy_log=None, exclude=None, patch=None,
-            paired=False, export=False, retry_fill=False):
+            paired=False, export=False, retry_fill=False, complete_only=False):
     guard(isinstance(targets,list) and targets and all(isinstance(t,str) and t for t in targets)
           and len(targets) == len(set(targets)), "invalid_targets")
     guard(out is not None or not export, "preview_only")
@@ -287,7 +304,7 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
                         status = "export_conflict"
             if gaps:
                 split = route(gaps,unit,blocked,retry)
-                if item.record_number in ids:
+                if item.record_number in ids or (complete_only and split["hold"]):
                     split["hold"].extend(split["sweep"]+split["refine"])
                     split["sweep"],split["refine"] = [],[]
                 for phase in ("sweep","refine"):
@@ -310,7 +327,7 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
         if out is not None:
             files.write_json(out/"report.json",report)
         share = dict(needs_review=bool(warnings or set(totals)-{
-                         "saved_verified","saved_matches_image","image_verified","map_covered",
+                         "saved_verified","image_verified",
                          "unrecorded_verified","pending","refine"}),
                      proposed_reads=bool(plan["sweep"] or plan["refine"]), deferred=bool(held),
                      trusted_matches=any(k in totals for k in
@@ -323,6 +340,7 @@ def analyze(path, table, out, targets, *, unit=512, offset=None, hashes=None, co
             return report, share, body
         files.write_json(out/"share.json",share)
         if body:
+            write_domain(out,body)
             with (out/"resume.json").open("xb") as f:
                 f.write(encode(body))
         return summary
@@ -338,6 +356,7 @@ def main():
         parser.add_argument("--"+flag,type=Path)
     parser.add_argument("--confirm-pair",action="store_true")
     parser.add_argument("--export",action="store_true")
+    parser.add_argument("--complete-only",action="store_true",help="Defer files with held gaps")
     parser.add_argument("--retry-fill",action="store_true",
                         help="Include reviewed uniform gaps in the plan. Legitimate padding can match.")
     parser.add_argument("--offset",type=int)
@@ -348,7 +367,7 @@ def main():
                          copies=a.copies,prior=a.prior,extraction_log=a.extraction_log,
                          copy_log=a.copy_log,exclude=a.exclude,patch=a.patch,paired=a.confirm_pair,
                          hashes=read_json(a.hashes) if a.hashes else None,export=a.export,
-                         retry_fill=a.retry_fill)
+                         retry_fill=a.retry_fill,complete_only=a.complete_only)
         print(json.dumps(result))
         return int(bool(result["warnings"] or set(result["statuses"])-{
             "saved_verified","saved_matches_image","image_verified","unrecorded_verified","map_covered"}))

@@ -53,7 +53,11 @@ def copy(disk, image, parts, save, space, stopped, *, refine, groups, meter=None
         result, cursor = [], 0
         for row in sorted(rows):
             guard(cursor == row[0] and row[1] > 0, "invalid_schedule")
-            append(result, *row)
+            # Adjacent retry children are distinct requests across checkpoints.
+            if row[2].lstrip("!") == "*":
+                result.append(row)
+            else:
+                append(result, *row)
             cursor += row[1]
         guard(cursor == disk.size, "incomplete_schedule")
         return result

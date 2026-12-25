@@ -204,7 +204,10 @@ class LiveWindow:
         note = ("이번 구간 확보 완료" if self.result["pass_complete"] else
                 "일시정지 완료" if reason=="paused" else
                 "미확보 구간이 남았습니다" if reason=="partial" else MESSAGES.get(reason,"안전 중단"))
-        self.note.configure(text=f"{note}   ·   기록 저장 및 재대조 완료   ·   탐색기에서 지도 확인과 파일 추출 가능")
+        counts = preview.report["summary"]["statuses"]
+        conflict = counts.get("hash_conflict",0)+counts.get("image_conflict",0)
+        unverified = counts.get("map_covered",0)+counts.get("saved_matches_image",0)
+        self.note.configure(text=f"{note}   ·   원본 미검증 {unverified}개   ·   충돌 {conflict}개   ·   대조 상세를 확인하세요.")
         app.say(self.note.cget("text"))
 
     def render(self,s):

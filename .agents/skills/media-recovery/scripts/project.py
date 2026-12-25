@@ -90,15 +90,29 @@ class Preview:
     report: dict
     share: dict
     plan: dict | None
+    complete_only: bool = False
 
 
 class Project:
-    def __init__(self, values, unit=512, offset=None, paired=False):
+    def __init__(self, values, unit=512, offset=None, paired=False, baseline=None):
         paths = config(values,unit,offset)
         guard(("patch" in paths)==paired, "check_pair")
         self.paths, self.unit, self.offset = paths, unit, offset
         self.original = stamp(paths)
         self.base_stamp = digest(encode(stamp({k:paths[k] for k in ("image","table")})))
+        if baseline and baseline.get("base_stamp"):
+            guard(self.base_stamp==baseline["base_stamp"] and unit==baseline["unit"]
+                  and offset==baseline["offset"],"base_mismatch")
+        self.base_id = digest(encode([self.base_stamp,unit,offset,history.checksum(paths["table"])]))
+        if baseline and baseline.get("base_id"):
+            guard(self.base_id==baseline["base_id"],"base_mismatch")
+        self.bound = False
+        if paired:
+            with (paths["patch"]/"progress.map").open("rb") as stream:
+                fields = stream.readline(4096).split()
+            tags = [f for f in fields if f.startswith(b"base=")]
+            guard(not tags or tags==[("base="+self.base_id).encode()],"base_mismatch")
+            self.bound = bool(tags)
         index = files.recover(paths["image"],None,table=paths["table"],unit=unit,
                               offset=offset,catalog=True,patch=paths.get("patch"),paired=paired,
                               map_index=True)
@@ -110,17 +124,17 @@ class Project:
     def fresh(self):
         guard(self.original==stamp(self.paths),"changed_project")
 
-    def preview(self, selected):
-        return self.analyze(selected,None)
+    def preview(self, selected, complete_only=False):
+        return self.analyze(selected,None,complete_only)
 
     def export(self, out, preview):
         out = local(str(out))
         guard(not any(out==p or p in out.parents for p in self.paths.values()),"inside_input")
         guard(not out.exists(),"existing_output")
-        guard(preview and preview==self.preview(preview.names),"stale_review")
-        return self.analyze(preview.names,out)
+        guard(preview and preview==self.preview(preview.names,preview.complete_only),"stale_review")
+        return self.analyze(preview.names,out,preview.complete_only)
 
-    def analyze(self, selected, out):
+    def analyze(self, selected, out, complete_only):
         self.fresh()
         guard(selected and all(n in self.rows and self.rows[n]["status"]!="ambiguous"
                                for n in selected),"invalid_selection")
@@ -129,9 +143,9 @@ class Project:
         hashes = read_json(self.paths["hashes"]) if "hashes" in self.paths else None
         result = history.analyze(
             self.paths["image"],self.paths["table"],out,list(names),unit=self.unit,export=out is not None,
-            offset=self.offset,paired="patch" in opts,hashes=hashes,**opts)
+            offset=self.offset,complete_only=complete_only,paired="patch" in opts,hashes=hashes,**opts)
         self.fresh()
-        return Preview(names,*result) if out is None else result
+        return Preview(names,*result,complete_only) if out is None else result
 
     def change_since(self, doc, preview):
         """Proposals for the same selection and base only. Never use this to authorize reads."""
@@ -155,16 +169,18 @@ class Project:
         names = sorted(selected)
         guard(len(encode(names)) <= 8*MIB,"selection_limit")
         if preview is not None:
-            guard(tuple(names)==preview.names and preview==self.preview(names),"stale_review")
+            guard(tuple(names)==preview.names and preview==self.preview(names,preview.complete_only),"stale_review")
         else:
             guard(not names,"review_required")
         self.fresh()
         doc = dict(version="media-project-1",inputs={k:str(p) for k,p in self.paths.items()},
                    unit=self.unit,offset=self.offset,selection=names)
+        doc["base_stamp"] = self.base_stamp
+        doc["base_id"] = self.base_id
         if preview:
             s = preview.report["summary"]
+            doc["complete_only"] = preview.complete_only
             doc["read_bytes"] = s["sweep_bytes"]+s["refine_bytes"]
-            doc["base_stamp"] = self.base_stamp
         data = encode(doc)
         guard(len(data)<=8*MIB,"selection_limit")
         files.new_output(out)
@@ -174,6 +190,7 @@ class Project:
             files.write_json(out/"report.json",preview.report)
             files.write_json(out/"share.json",preview.share)
             if preview.plan:
+                history.write_domain(out,preview.plan)
                 with (out/"resume.json").open("xb") as f:
                     f.write(encode(preview.plan))
         # Only a completed snapshot has a project manifest.

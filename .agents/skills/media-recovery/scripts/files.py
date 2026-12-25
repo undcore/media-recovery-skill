@@ -30,6 +30,7 @@ def coverage(path, stream, size, unit, patch=False):
         return legacy(read_json(path), size, unit)
     with path.open("rb") as f:
         raw = f.read(RESERVE)
+    guard(not raw.startswith(b"# GNU ddrescue domain only"),"domain_is_not_progress")
     if not patch and raw.startswith(b"# p0-v1 "):
         import rescue
         guard(unit == 512 and size <= 1 << 30 and path.name == "progress.map", "p0_limits")

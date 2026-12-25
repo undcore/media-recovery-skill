@@ -9,6 +9,7 @@ class Meter:
     def __init__(self):
         self.latest = self.result = None
         self.cost = Counter()
+        self.read_cpu = 0.0
 
     def start(self, disk, spans):
         self.disk, self.spans = disk, spans
@@ -38,9 +39,11 @@ class Meter:
     def read(self, fn, pos, n):
         self.requests += 1
         self.publish(pos)
+        cpu = thread_time()
         try:
             return self.call("read",fn,pos,n)
         finally:
+            self.read_cpu += thread_time()-cpu
             self.publish()
 
     def mark(self, pos, n, status):
@@ -65,6 +68,6 @@ class Meter:
         wall = self.latest["elapsed"]
         # Native calls are nested within read, and thread CPU overlaps wall components.
         self.result = dict(self.cost,wall=wall,other=wall-sum(self.cost.values()),
-                           cpu=thread_time()-self.cpu,
+                           cpu=thread_time()-self.cpu,read_cpu=self.read_cpu,
                            native=getattr(self.disk,"readfile_seconds",0)-self.native)
         return self.result

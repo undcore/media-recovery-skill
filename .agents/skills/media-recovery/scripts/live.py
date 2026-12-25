@@ -24,6 +24,7 @@ def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter
     guard(source.suffix.lower() in {".vhd",".vhdx"},"vhd_path_required")
     resume = "patch" in project.paths
     if resume:
+        guard(project.bound,"unbound_patch")
         guard(job==project.paths["patch"],"wrong_patch")
     else:
         guard(not any(p==job or p in job.parents for p in project.paths.values()),"inside_input")
@@ -31,7 +32,7 @@ def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter
     guard(source!=job and job not in source.parents and source not in project.paths.values(),
           "inside_input")
     started = perf_counter()
-    guard(project.preview(preview.names)==preview,"stale_review")
+    guard(project.preview(preview.names,preview.complete_only)==preview,"stale_review")
     stable = {k:p for k,p in project.paths.items() if k!="patch"}
     original = stamp(stable)
     guard(not pause.is_set(),"cancelled")
@@ -42,13 +43,13 @@ def recover(project, preview, vhd, destination, seconds, confirmed, pause, meter
     guard(not pause.is_set(),"cancelled")
     result = execute(disk,disk.token,confirmed,wanted=wanted,seconds=seconds,resume=resume,
                      refine=refine,adaptive=True,stopped=pause.is_set,meter=meter,
-                     expected_map=preview.plan["plan"]["patch"],reverse=reverse)
+                     base_id=project.base_id,expected_map=preview.plan["plan"]["patch"],reverse=reverse)
     result["setup"] = perf_counter()-started-result["timing"]["wall"]
     refresh = perf_counter()
     guard(original==stamp(stable),"changed_project")
     inputs = {k:str(p) for k,p in stable.items()}
     updated = Project(dict(inputs,patch=str(job)),project.unit,project.offset,paired=True)
-    review = updated.preview(preview.names)
+    review = updated.preview(preview.names,preview.complete_only)
     guard(original==stamp(stable),"changed_project")
     result["refresh"] = perf_counter()-refresh
     result["phase"] = "refine" if refine else "sweep"
