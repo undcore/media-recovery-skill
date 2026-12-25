@@ -38,6 +38,10 @@ def smoke():
         root.report_callback_exception = lambda *args:failures.append("tk")
         try:
             app = explorer.Explorer(root)
+            app.direct()
+            if app.imaging.review or not app.imaging.go.instate(["disabled"]):
+                raise RuntimeError("unguarded imaging")
+            app.imaging.close()
             def wait():
                 end = time.monotonic()+30
                 while app.busy and time.monotonic()<end and not failures:

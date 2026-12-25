@@ -11,16 +11,16 @@ from device import guard, RESERVE
 from explorer import frame, label, button, worker, size, NAV, WHITE, BG, INK, TEAL, MUTED
 from history import checksum
 from rescue import digest, encode
-
-
-def binding(disk):
-    return digest(encode(["whole-imaging-v1",disk.key]))
-
 from meter import Meter
 from project import local
 from triage import check
 from windows import execute, Spans
 from win_disk import WindowsDisk
+
+
+def binding(disk):
+    return digest(encode(["whole-imaging-v1",disk.key]))
+
 
 MODES = ("새 이미지","중단 지점 재개","보류 구간 정밀 읽기")
 
@@ -81,6 +81,7 @@ ERRORS = {
     "unstable_identity":"장치 식별 정보가 불충분해 복제를 차단했습니다.",
     "space":"저장 공간이 부족합니다. 새 작업에는 원본 용량과 여유 공간이 필요합니다.",
     "destination_not_ready":"별도의 쓰기 가능한 NTFS 위치가 필요합니다.",
+    "wrong_image":"이 장치에서 원본 복제로 생성한 작업 폴더인지 확인하세요.",
     "existing_output":"새 이미지에는 아직 존재하지 않는 폴더가 필요합니다.",
     "finish_selection_first":"첫 읽기를 먼저 마치세요.",
     "no_matching_work":"이 단계에 남은 구간이 없습니다.",
@@ -176,6 +177,7 @@ class ImagingWindow:
 
     def reset(self,*_):
         self.review = self.output = None
+        self.result = None
         self.go.state(["disabled"])
         self.open.state(["disabled"])
         self.approved.set(False)

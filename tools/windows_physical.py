@@ -100,8 +100,10 @@ def gui(folder,vhd,truth,starts,items):
     root.destroy()
     import files
     out = folder/"extract"
-    files.recover(job/"recovered.img",out,complete=True,targets=["sample0.bin"])
+    files.recover(job/"recovered.img",out,table=job/"progress.map",targets=["sample0.bin","sample3.bin"])
     expect(any(f.is_file() and f.read_bytes()==items["sample0.bin"] for f in out.rglob("*")),"file")
+    expect(not any(f.is_file() and f.stat().st_size==65536 and f.read_bytes()!=items["sample0.bin"]
+                   for f in out.rglob("*")),"incomplete export")
     print("PHYSICAL GUI read-only VHD paused, resumed, refined, detached unchanged, 24 listed, sample exact")
 
 

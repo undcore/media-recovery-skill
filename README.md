@@ -4,16 +4,34 @@
 
 An AI agent skill for recovering data from hard drives and USB flash drives with bad sectors or intermittent read errors. The goal is to preserve readable data and verify the files that matter most.
 
+## When to use this project
+
+[Five reasons to skip it](NEED.md) · [Windows test data](VALIDATION.md) · [Hardware symptoms](HARDWARE.md)
+
+For a straightforward clone, GNU ddrescue remains a good baseline. This project's strongest candidate use is deciding which files still lack data across an image, a map and earlier copies. The GUI and command line work without an AI model.
+
 ## Guided recovery · Windows app and agent workflow
 
 Choose the entry point that matches your evidence. The GUI never enumerates physical disks.
 
 | What you have | Action |
 |---|---|
+| A stable, identified, already offline and read-only SATA or USB disk | Read [hardware stop conditions](HARDWARE.md) first. **HDD · USB 원본 복제** opens an experimental Windows x64 whole-disk imager. No prior image needed. |
 | Only an old recovery folder | Choose **기존 복구 폴더 검사** on the start screen. Use a stable local copy and a new private output folder outside it. Read summary.json and private.jsonl. A structure or decoding check cannot establish original identity. |
 | A raw image and its map | Open the project. Choose **사진과 문서**, **사진**, **문서** or **영상** and **유형 추가**. This adds extension matches in the current search to your selection. Review it with **선택 대조**. Extract eligible files immediately with **파일 추출**. |
 | Missing sectors and a second complete flat image | Choose **선택 복구**. Supply an IMG, RAW or DD donor from the same source and snapshot. Never use a partial or zero-filled donor. Confirm the pair and specify a new private patch location. |
 | A read-only Windows VHD | Use the same dialog with the attached VHD. No mounting or physical disk selection is performed. |
+
+### First image on Windows x64 (experimental)
+
+Stop for mechanical noise, impact or liquid damage, abnormal heat, incorrect capacity or repeated disconnects. Seek professional recovery for irreplaceable data. Windows permissions must allow raw reads. The app cannot configure write protection or take a disk offline. Many USB sticks cannot meet these conditions. Never bypass a refusal.
+
+1. In **HDD · USB 원본 복제**, enter a known Windows disk number and a new private folder on a separate healthy local NTFS disk. Reserve full capacity plus 64 MiB. Confirm absence of warning signs before **안전 점검**. No automatic elevation.
+2. Compare model, capacity, source and destination numbers independently. Approve only the current pass and enter its confirmation code. The code confirms review, not device identity. A bridge can report ambiguous identifiers.
+3. **복제 시작** runs a sequential sweep. **일시정지** and the time budget apply between requests. A stalled driver can block longer. Connection and resume verification are outside the budget. Keep recovered.img and progress.map together. After reassessment use **중단 지점 재개** for pending blocks or **보류 구간 정밀 읽기** for an optional split pass. Never retry a deteriorating source.
+4. **저장한 이미지에서 파일 찾기** transfers both paths to the offline explorer. Check volume offset before extraction. Coverage alone cannot prove file integrity. No physical drive was used for acceptance testing.
+
+### Selected files
 
 A priority category goes first, followed by other selected files. Short requests come first within each category. Previously successful regions are skipped. Slow groups may be delayed. The lower strip shows maximum elapsed request time per tile in the current pass. This includes software overhead and is independent of coverage. Reverse order and category priority are mutually exclusive. Check the final status and file hashes after every pass.
 
@@ -58,7 +76,7 @@ The new executable is under dist. Its --self-test option returns exit code zero 
 
 ## P4.2 · Run a reviewed selection
 
-Open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk. Browsing and extracting available files work offline. For the VHD option, the GUI requires 64-bit Windows, an already attached **read-only VHD or VHDX** corresponding to the offline image, permission to read it, and a separate writable NTFS destination. Only fixed VHDs were tested. The GUI cannot attach images or select a physical disk.
+Open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk. Browsing and extracting available files work offline. For the VHD option, the GUI requires 64-bit Windows, an already attached **read-only VHD or VHDX** corresponding to the offline image, permission to read it, and a separate writable NTFS destination. Only fixed VHDs were tested. The selected-file dialog cannot attach images or use a physical source.
 
 1. Open the [raw image and map](#p40--open-a-recovery-project). Check files in the explorer or choose **이 파일 선택** on the map. Run **선택 대조** and review the proposed and held ranges. If no new read is proposed, you can still use **파일 추출** for eligible files.
 2. Choose **선택 복구** in the explorer or the map. Verify that the virtual disk belongs to the same source and point in time. Matching geometry cannot establish this on the first pass. Choose a new private patch folder outside the inputs. Confirm the pair and start. The default favors small groups. **뒤쪽부터 읽기** starts at high addresses instead.

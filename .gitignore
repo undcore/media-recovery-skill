@@ -5,6 +5,7 @@
 !/README.md
 !/AGENTS.md
 !/HARDWARE.md
+!/NEED.md
 !/.agents/skills/media-recovery/scripts/physical.py
 !/tests/test_physical.py
 !/tools/setup_ddrescue.ps1
