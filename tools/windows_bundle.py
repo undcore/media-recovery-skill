@@ -9,6 +9,56 @@ if not getattr(sys,"frozen",False):
 import explorer
 
 
+def offline_smoke(app, wait, folder):
+    import json
+    import tkinter as tk
+    from unittest.mock import patch
+    from triage import read_map
+
+    smart = folder/"smart.json"
+    smart.write_text(json.dumps({"json_format_version": [1, 0],
+        "device": {"protocol": "NVMe", "name": "private-example"},
+        "serial_number": "private-serial", "smart_status": {"passed": False},
+        "nvme_smart_health_information_log": {"critical_warning": 1, "media_errors": 2}}),
+        encoding="utf-8")
+    image, external = folder/"bridge.img", folder/"external.map"
+    image.write_bytes(bytes(2048))
+    external.write_text("# Mapfile. Created by GNU ddrescue\n0 ? 1\n0 512 +\n1024 512 -\n",
+                        encoding="ascii")
+    app.offline_button.invoke()
+    offline = app.offline
+    with patch("tkinter.filedialog.askopenfilename", return_value=str(smart)):
+        offline.smart_button.invoke()
+        wait()
+    rendered = offline.smart_result.get("1.0", "end")
+    if not offline.smart_report or offline.smart_report["status"] != "critical" or \
+            "NVMe" not in rendered or "private-" in rendered:
+        raise RuntimeError("offline SMART review")
+    with patch("tkinter.filedialog.askopenfilename", side_effect=[str(image), str(external)]):
+        offline.choose_input("image", "이미지", tk.StringVar())
+        offline.choose_input("source_map", "진행표", tk.StringVar())
+    offline.review_button.invoke()
+    wait()
+    if not offline.review or (offline.review.covered_bytes, offline.review.bad_bytes,
+            offline.review.unknown_bytes) != (512, 512, 1024):
+        raise RuntimeError("offline progress review")
+    imported = folder/"imported.map"
+    for approved in (False, True):
+        with patch("tkinter.messagebox.askyesno", return_value=approved), \
+                patch("tkinter.filedialog.asksaveasfilename", return_value=str(imported)):
+            offline.save_button.invoke()
+            wait()
+        if imported.exists() != approved:
+            raise RuntimeError("offline progress save consent")
+    mapping = read_map(imported)
+    if mapping["mapped_bytes"] != 2048 or mapping["states_bytes"]["finished"] != 512:
+        raise RuntimeError("offline progress format")
+    offline.source_offset.set("512")
+    if offline.review or not offline.save_button.instate(["disabled"]):
+        raise RuntimeError("stale offline progress review")
+    offline.close()
+
+
 def smoke():
     import tempfile
     import time
@@ -49,6 +99,7 @@ def smoke():
                     time.sleep(.01)
                 if failures or app.busy:
                     raise RuntimeError("GUI timeout")
+            offline_smoke(app, wait, folder)
             for k,v in inputs.items():
                 app.paths[k].set(v)
             app.open_button.invoke()

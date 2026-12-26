@@ -216,6 +216,8 @@ class Explorer:
         self.btn(top,"HDD · USB 원본 복제",self.direct,True).pack(side="right")
         self.btn(top,"기존 복구 폴더 검사",self.check_folder,True).pack(side="right",padx=8)
         self.btn(top,"프로젝트 열기",self.choose_project).pack(side="right")
+        self.offline_button = self.btn(top,"저장 자료 검토",self.open_offline_tools)
+        self.offline_button.pack(side="right",padx=(0,8))
         if keep:
             self.btn(top,"새 프로젝트",self.form).pack(side="right",padx=8)
         card = frame(self.body,padx=20,pady=12)
@@ -258,6 +260,11 @@ class Explorer:
     def direct(self):
         from physical import ImagingWindow
         self.imaging = ImagingWindow(self)
+
+    def open_offline_tools(self):
+        if not self.busy:
+            from offline_tools import OfflineTools
+            self.offline = OfflineTools(self)
 
     def check_folder(self):
         from folder_check import audit

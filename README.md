@@ -7,3 +7,5 @@ On Windows, open [explorer.cmd](explorer.cmd) with Python 3.10+ and Tk installed
 Work from copies on healthy storage. The experimental Windows x64 imager requires an offline, read-only source and a separate NTFS drive. Check the [hardware stop conditions](HARDWARE.md) before reading a failing drive.
 
 [Agent skill](.agents/skills/media-recovery/SKILL.md) · [Guide (Korean)](.agents/skills/media-recovery/references/analysis.md) · [Validation](VALIDATION.md)
+
+Use **저장 자료 검토** for saved smartctl JSON and exported ddrescue progress maps. See the [research questions](RESEARCH_GAPS.md).
