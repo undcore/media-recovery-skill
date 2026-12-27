@@ -97,6 +97,11 @@ def gui(folder,vhd,truth,starts,items):
     app.open_button.invoke()
     wait(app)
     expect(set(items)<=app.rows.keys(),"catalog")
+    from budget import advise
+    first = advise(app.current.preview(set(items)), SIZE, {"sample3.bin":100})
+    expect(not first["names"] and first["ready"]==23 and first["held"]==1
+           and first["reason"]=="review_only","bad sector is not a retry permission")
+    print("BUDGET NTFS 23 extractable, 1 held, zero requests recommended")
     root.destroy()
     import files
     out = folder/"extract"

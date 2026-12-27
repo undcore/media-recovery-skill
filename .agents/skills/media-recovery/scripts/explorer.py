@@ -405,8 +405,10 @@ class Explorer:
         self.btn(pages,"‹ 이전",lambda:self.turn(-1)).pack(side="right")
         self.info = label(pages,"",12,MUTED)
         self.info.pack(side="left",fill="x",expand=True)
+        self.outcome = label(self.body,"",13,TEAL,True)
+        self.outcome.pack(fill="x",pady=(8,0))
         actions = frame(self.body,BG)
-        actions.pack(fill="x",pady=(10,0))
+        actions.pack(fill="x",pady=(4,0))
         self.save_button = self.btn(actions,"프로젝트 저장",self.choose_save)
         self.save_button.pack(side="right")
         self.inspect_button = self.btn(actions,"선택 대조",self.inspect,True)
@@ -417,8 +419,8 @@ class Explorer:
         self.export_button.pack(side="right",padx=(8,0))
         self.details_button = self.btn(actions,"대조 상세",self.details)
         self.details_button.pack(side="right")
-        self.outcome = label(actions,"",13,TEAL,True)
-        self.outcome.pack(side="left",fill="x",expand=True)
+        self.budget_button = self.btn(actions,"읽기 예산 제안",self.open_budget)
+        self.budget_button.pack(side="right",padx=(0,8))
         self.refresh()
         self.update_metrics()
         skipped = project.summary["metadata_skipped"]
@@ -642,6 +644,7 @@ class Explorer:
         self.export_button.state(["!disabled" if p and any(
             r["status"] in READY for r in p.report["files"]) else "disabled"])
         self.details_button.state(["!disabled" if p else "disabled"])
+        self.budget_button.state(["!disabled" if p else "disabled"])
         if p:
             counts = Counter(r["status"] for r in p.report["files"])
             self.outcome.configure(text=f"이미지 추출 가능 {sum(counts[k] for k in READY):,}개"
@@ -690,6 +693,16 @@ class Explorer:
             return
         from live_window import LiveWindow
         self.live = LiveWindow(self)
+
+    def open_budget(self):
+        if self.busy or self.preview is None:
+            return
+        existing = getattr(self,"budget_window",None)
+        if existing and existing.win.winfo_exists():
+            existing.win.lift()
+            return
+        from budget_window import BudgetWindow
+        self.budget_window = BudgetWindow(self)
 
     def choose_export(self):
         target = filedialog.asksaveasfilename(parent=self.root,title="추출할 새 폴더 이름 지정",

@@ -32,6 +32,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -B -m unittest discover -s tests -v
+      - run: python -B tools/budget_lab.py
       - name: Exercise virtual FAT16 recovery
         run: python -B tools/recovery_lab.py
   reference:

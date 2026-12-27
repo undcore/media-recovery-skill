@@ -109,6 +109,33 @@ def smoke():
                 raise RuntimeError("selection")
             app.inspect_button.invoke()
             wait()
+            app.budget_button.invoke()
+            planner = app.budget_window
+            def calculate(kib):
+                planner.budget.set(str(kib))
+                planner.calculate_button.invoke()
+                end = time.monotonic()+20
+                while planner.running and not failures and time.monotonic()<end:
+                    root.update()
+                    time.sleep(.01)
+                if not planner.result or failures:
+                    raise RuntimeError("budget review")
+                return planner.result
+            if calculate(0)["reason"]!="no_fit":
+                raise RuntimeError("zero budget")
+            idx = app.preview.names.index("PHOTO.BMP")
+            planner.table.selection_set(str(idx))
+            root.update()
+            planner.importance.set("20")
+            planner.weight_button.invoke()
+            if set(calculate(13)["names"])!={"PHOTO.BMP","NOTES.TXT"}:
+                raise RuntimeError("budget weight")
+            planner.apply_button.invoke()
+            if app.preview or not app.live_button.instate(["disabled"]) or len(app.selected)!=2:
+                raise RuntimeError("new approval required")
+            app.add_type()
+            app.inspect_button.invoke()
+            wait()
             app.live_button.invoke()
             w = app.live
             w.source.set(str(src))
