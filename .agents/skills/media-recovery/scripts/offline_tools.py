@@ -5,6 +5,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from device import Stop
 from explorer import FONT, INK, MUTED, WHITE, frame, label
+from fusion import combine
 from map_bridge import review_map, write_coverage
 from smart_report import SmartReportError, load_smart_report
 
@@ -40,6 +41,16 @@ MAP_ERRORS = {
     "changed_source": "이미지가 변경됐습니다. 다시 분석하세요.",
     "invalid_map_destination": "새 로컬 진행표 파일을 지정하세요.",
 }
+MERGE_STATUS = {
+    "merged": "통합 검증 완료",
+    "verified_copy": "기존 사본 검증 완료",
+    "conflict": "사본 내용 충돌",
+    "incomplete": "미확보 구간 있음",
+    "unverified": "원본 해시 검증 미완료",
+    "hash_mismatch": "원본 해시 불일치",
+    "invalid": "사본 자료 오류",
+    "missing": "사용 가능한 사본 없음",
+}
 
 
 def smart_summary(report):
@@ -69,6 +80,9 @@ class OfflineTools:
         self.review = None
         self.smart_report = None
         self.paths = {}
+        self.merge_folders = []
+        self.merge_hashes = None
+        self.merge_review = None
         self.win = tk.Toplevel(app.root)
         self.win.title("저장 자료 검토")
         self.win.geometry("620x500")
@@ -77,14 +91,17 @@ class OfflineTools:
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.win.bind("<Escape>", lambda _: self.close())
 
-        tabs = ttk.Notebook(self.win)
+        self.tabs = tabs = ttk.Notebook(self.win)
         tabs.pack(fill="both", expand=True, padx=12, pady=(12, 6))
         smart = frame(tabs, padx=12, pady=10)
         maps = frame(tabs, padx=12, pady=10)
+        merge = frame(tabs, padx=12, pady=10)
         tabs.add(smart, text="SMART 보고서")
         tabs.add(maps, text="ddrescue 진행표")
+        tabs.add(merge, text="사본 통합")
         self.smart_tab(smart)
         self.map_tab(maps)
+        self.merge_tab(merge)
 
         foot = frame(self.win, padx=12, pady=6)
         foot.pack(fill="x")
@@ -224,14 +241,125 @@ class OfflineTools:
                      lambda _: self.notice.set("새 진행표 저장 완료"),
                      "새 파일 이름과 로컬 폴더의 쓰기 권한을 확인하세요.")
 
-    def run(self, note, action, done, default_error):
+    def merge_tab(self, tab):
+        label(tab, "동일한 원본 파일을 대상으로 추출한 로컬 사본 폴더 2~8개를 선택하세요."
+              " 각 폴더에는 P2 추출 index.json이 있어야 합니다.",
+              13, MUTED, wraplength=470, justify="left").pack(fill="x")
+        folders = frame(tab)
+        folders.pack(fill="x", pady=(4, 0))
+        self.merge_folder_count = tk.StringVar()
+        label(folders, "", 13, MUTED, textvariable=self.merge_folder_count).pack(side="left")
+        self.merge_add_button = self.app.btn(folders, "폴더 추가", self.add_merge_folder)
+        self.merge_add_button.pack(side="right")
+        self.merge_remove_button = self.app.btn(folders, "마지막 폴더 제거", self.remove_merge_folder)
+        self.merge_remove_button.pack(side="right", padx=(0, 8))
+
+        hashes = frame(tab)
+        hashes.pack(fill="x", pady=(4, 0))
+        self.merge_hash_label = tk.StringVar()
+        label(hashes, "", 13, MUTED, textvariable=self.merge_hash_label).pack(side="left")
+        self.merge_hash_button = self.app.btn(hashes, "해시 JSON 선택", self.choose_merge_hashes)
+        self.merge_hash_button.pack(side="right")
+        self.merge_clear_hash_button = self.app.btn(hashes, "해시 해제", self.clear_merge_hashes)
+        self.merge_clear_hash_button.pack(side="right", padx=(0, 8))
+        label(tab, "내보내려면 원본에서 독립적으로 확보한 신뢰할 수 있는 SHA-256 목록이 필요합니다."
+              " 결과 폴더를 비공개로 보관하세요.",
+              12, MUTED, wraplength=470, justify="left").pack(fill="x", pady=(5, 0))
+
+        actions = frame(tab)
+        actions.pack(fill="x", pady=(6, 0))
+        self.merge_save_button = self.app.btn(actions, "검증된 파일 내보내기", self.save_merge)
+        self.merge_save_button.pack(side="right")
+        self.merge_review_button = self.app.btn(actions, "통합 검토", self.review_merge, True)
+        self.merge_review_button.pack(side="right", padx=(0, 8))
+        self.merge_result = self.result_box(tab)
+        self.invalidate_merge()
+
+    def add_merge_folder(self):
+        path = filedialog.askdirectory(parent=self.win, title="P2 추출 사본 폴더 선택", mustexist=True)
+        if path:
+            folder = Path(path)
+            if folder in self.merge_folders:
+                self.notice.set("이미 선택한 폴더입니다.")
+            else:
+                self.merge_folders.append(folder)
+                self.invalidate_merge()
+
+    def remove_merge_folder(self):
+        self.merge_folders.pop()
+        self.invalidate_merge()
+
+    def choose_merge_hashes(self):
+        path = filedialog.askopenfilename(parent=self.win, title="신뢰할 수 있는 SHA-256 목록 선택",
+                                          filetypes=[("SHA-256 JSON", "*.json")])
+        if path:
+            self.merge_hashes = Path(path)
+            self.invalidate_merge()
+
+    def clear_merge_hashes(self):
+        self.merge_hashes = None
+        self.invalidate_merge()
+
+    def invalidate_merge(self):
+        self.merge_review = None
+        self.show(self.merge_result, "")
+        count = len(self.merge_folders)
+        self.merge_folder_count.set(f"사본 폴더 {count}개 선택")
+        self.merge_hash_label.set("해시 목록 선택됨" if self.merge_hashes else "해시 목록 미선택")
+        self.merge_add_button.state(["!disabled" if count < 8 else "disabled"])
+        self.merge_remove_button.state(["!disabled" if count else "disabled"])
+        self.merge_clear_hash_button.state(["!disabled" if self.merge_hashes else "disabled"])
+        self.merge_review_button.state(["!disabled" if count >= 2 else "disabled"])
+        self.merge_save_button.state(["disabled"])
+
+    def merge_inputs(self):
+        return tuple(self.merge_folders), self.merge_hashes
+
+    def review_merge(self):
+        self.invalidate_merge()
+        folders, hashes = self.merge_inputs()
+
+        def done(review):
+            if (folders, hashes) != self.merge_inputs():
+                return
+            summary = review["summary"]
+            rows = [f"{title}  {summary.get(status, 0):,}개" for status, title in MERGE_STATUS.items()]
+            self.show(self.merge_result, "\n".join(rows))
+            self.merge_review = review["token"]
+            if hashes and (summary.get("merged", 0) or summary.get("verified_copy", 0)):
+                self.merge_save_button.state(["!disabled"])
+            self.notice.set("사본 통합 검토 완료")
+
+        self.run("사본 통합 검토 중", lambda: combine(list(folders), hashes=hashes), done,
+                 "사본 폴더와 해시 목록의 형식 및 읽기 권한을 확인한 뒤 다시 검토하세요.", errors={})
+
+    def save_merge(self):
+        token = self.merge_review
+        folders, hashes = self.merge_inputs()
+        if token is None or hashes is None:
+            return
+        if not messagebox.askyesno(
+                "검증된 파일 내보내기", "선택한 사본과 신뢰할 수 있는 해시 목록이 동일한 원본 파일에 대응합니까?"
+                "\n검증된 파일과 색인을 새 폴더에 저장합니다.", parent=self.win):
+            return
+        path = filedialog.asksaveasfilename(parent=self.win, title="새 비공개 결과 폴더 지정",
+                                            initialfile="MergedCopies", confirmoverwrite=False)
+        if not path or token != self.merge_review or (folders, hashes) != self.merge_inputs():
+            return
+        self.invalidate_merge()
+        self.run("검증된 파일 내보내는 중",
+                 lambda: combine(list(folders), hashes=hashes, out=Path(path), expected=token),
+                 lambda _: self.notice.set("검증된 파일 내보내기 완료"),
+                 "사본과 해시 목록을 다시 검토하고 새 결과 폴더의 위치와 쓰기 권한을 확인하세요.", errors={})
+
+    def run(self, note, action, done, default_error, errors=MAP_ERRORS):
         self.notice.set(note)
 
         def guarded():
             try:
                 return True, action()
             except Stop as exc:
-                return False, MAP_ERRORS.get(str(exc), default_error)
+                return False, errors.get(str(exc), default_error)
             except (OSError, SmartReportError):
                 return False, default_error
 

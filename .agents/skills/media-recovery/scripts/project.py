@@ -127,6 +127,16 @@ class Project:
     def preview(self, selected, complete_only=False):
         return self.analyze(selected,None,complete_only)
 
+    def extract_pieces(self, out, preview):
+        """Private P2 bundle from this image and its reviewed patch only."""
+        out = local(str(out))
+        guard(not any(out==p or p in out.parents for p in self.paths.values()),"inside_input")
+        guard(not out.exists(),"existing_output")
+        guard(preview and preview==self.preview(preview.names,preview.complete_only),"stale_review")
+        return files.recover(self.paths["image"],out,table=self.paths["table"],
+                             targets=list(preview.names),unit=self.unit,offset=self.offset,
+                             patch=self.paths.get("patch"),paired="patch" in self.paths)
+
     def export(self, out, preview):
         out = local(str(out))
         guard(not any(out==p or p in out.parents for p in self.paths.values()),"inside_input")

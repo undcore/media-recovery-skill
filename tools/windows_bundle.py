@@ -56,7 +56,76 @@ def offline_smoke(app, wait, folder):
     offline.source_offset.set("512")
     if offline.review or not offline.save_button.instate(["disabled"]):
         raise RuntimeError("stale offline progress review")
+    merge_smoke(offline, wait, folder)
     offline.close()
+
+
+def merge_smoke(offline, wait, folder):
+    import hashlib
+    import json
+    from unittest.mock import patch
+
+    tab = next(tab for tab in offline.tabs.tabs() if offline.tabs.tab(tab, "text") == "사본 통합")
+    offline.tabs.select(tab)
+    name = "private-merge-example.txt"
+    copies = [folder/"merge-a", folder/"merge-b"]
+    hashes = folder/"trusted.json"
+    out = folder/"merged"
+    payload = b"synthetic copy union"
+    midpoint = len(payload)//2
+    first_piece = copies[0]/"00000000.partial"
+    for copy, offset, piece in zip(copies, (0, midpoint), (payload[:midpoint], payload[midpoint:])):
+        copy.mkdir()
+        (copy/first_piece.name).write_bytes(piece)
+        record = {"name": name, "size": len(payload), "status": "incomplete",
+                  "missing_bytes": len(payload)-len(piece), "output": first_piece.name,
+                  "logical_pieces": [[offset, len(piece)]], "sha256": hashlib.sha256(piece).hexdigest()}
+        (copy/"index.json").write_text(json.dumps({"files": [record]}), encoding="utf-8")
+    hashes.write_text(json.dumps({name: hashlib.sha256(payload).hexdigest()}), encoding="utf-8")
+
+    with patch("tkinter.filedialog.askdirectory", side_effect=list(map(str, copies))):
+        offline.merge_add_button.invoke()
+        offline.merge_add_button.invoke()
+    offline.merge_review_button.invoke()
+    wait()
+    rendered = offline.merge_result.get("1.0", "end")
+    if name in rendered or "원본 해시 검증 미완료  1개" not in rendered or \
+            not offline.merge_save_button.instate(["disabled"]):
+        raise RuntimeError("offline merge hashless review")
+
+    with patch("tkinter.filedialog.askopenfilename", return_value=str(hashes)):
+        offline.merge_hash_button.invoke()
+    if offline.merge_review is not None or not offline.merge_save_button.instate(["disabled"]):
+        raise RuntimeError("offline merge changed inputs")
+    offline.merge_review_button.invoke()
+    wait()
+    rendered = offline.merge_result.get("1.0", "end")
+    if name in rendered or "통합 검증 완료  1개" not in rendered or \
+            offline.merge_save_button.instate(["disabled"]):
+        raise RuntimeError("offline merge review")
+
+    def export(approved):
+        with patch("tkinter.messagebox.askyesno", return_value=approved), \
+                patch("tkinter.filedialog.asksaveasfilename", return_value=str(out)):
+            offline.merge_save_button.invoke()
+            wait()
+
+    export(False)
+    if out.exists():
+        raise RuntimeError("offline merge save consent")
+    first_piece.write_bytes(b"x" * midpoint)
+    export(True)
+    if out.exists() or not offline.merge_save_button.instate(["disabled"]):
+        raise RuntimeError("offline merge stale review")
+
+    first_piece.write_bytes(payload[:midpoint])
+    offline.merge_review_button.invoke()
+    wait()
+    export(True)
+    files = list(out.glob("*.bin"))
+    if len(files) != 1 or not files[0].stem.isdecimal() or files[0].read_bytes() != payload or \
+            not (out/"index.json").is_file():
+        raise RuntimeError("offline merge verified export")
 
 
 def smoke():
@@ -109,6 +178,14 @@ def smoke():
                 raise RuntimeError("selection")
             app.inspect_button.invoke()
             wait()
+            from unittest.mock import patch
+            pack = folder/"pieces"
+            with patch("tkinter.filedialog.asksaveasfilename",return_value=str(pack)):
+                app.pieces_button.invoke()
+                wait()
+            rows = json.loads((pack/"index.json").read_bytes())["files"]
+            if len(rows)!=3 or any(r["status"]!="incomplete" for r in rows):
+                raise RuntimeError("P2 extraction")
             app.budget_button.invoke()
             planner = app.budget_window
             def calculate(kib):

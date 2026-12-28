@@ -421,6 +421,8 @@ class Explorer:
         self.details_button.pack(side="right")
         self.budget_button = self.btn(actions,"읽기 예산 제안",self.open_budget)
         self.budget_button.pack(side="right",padx=(0,8))
+        self.pieces_button = self.btn(actions,"통합용 추출",self.choose_pieces)
+        self.pieces_button.pack(side="left")
         self.refresh()
         self.update_metrics()
         skipped = project.summary["metadata_skipped"]
@@ -645,6 +647,7 @@ class Explorer:
             r["status"] in READY for r in p.report["files"]) else "disabled"])
         self.details_button.state(["!disabled" if p else "disabled"])
         self.budget_button.state(["!disabled" if p else "disabled"])
+        self.pieces_button.state(["!disabled" if p else "disabled"])
         if p:
             counts = Counter(r["status"] for r in p.report["files"])
             self.outcome.configure(text=f"이미지 추출 가능 {sum(counts[k] for k in READY):,}개"
@@ -703,6 +706,17 @@ class Explorer:
             return
         from budget_window import BudgetWindow
         self.budget_window = BudgetWindow(self)
+
+    def choose_pieces(self):
+        if self.busy or not self.preview:
+            return
+        target = filedialog.asksaveasfilename(parent=self.root,initialfile="Pieces",
+            title="현재 이미지의 부분 파일과 비공개 색인을 저장할 새 폴더",confirmoverwrite=False)
+        if target:
+            project,preview = self.current,self.preview
+            self.run("이미지에서 통합용 조각과 비공개 색인을 저장하는 중",
+                     lambda:project.extract_pieces(target,preview),
+                     lambda _:self.say("통합용 추출 완료 · 다른 사본도 별도 추출한 뒤 저장 자료 검토 → 사본 통합에서 비교하세요."))
 
     def choose_export(self):
         target = filedialog.asksaveasfilename(parent=self.root,title="추출할 새 폴더 이름 지정",
